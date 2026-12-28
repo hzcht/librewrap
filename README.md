@@ -30,11 +30,13 @@ sequenceDiagram
     C->>W: chat completion
     W->>A: attempt (failover_deadline_sec)
     A-->>W: 429 quota / 5xx / timeout
-    Note over W: candidate cooldown; provider-wide cooldown for quota or 401/403;<br/>other providers tried first
+    Note over W: candidate cooldown, provider-wide cooldown for quota or 401/403
+    Note over W: other providers tried first
     W->>B: next candidate
     B-->>W: 200 + first SSE data chunk
     W-->>C: stream relay (stream_idle_timeout_sec after first byte)
-    Note over W,C: no failover after first byte;<br/>2 non-client stream breaks in 10 min cool the candidate
+    Note over W,C: no failover after first byte
+    Note over W,C: 2 non-client stream breaks in 10 min cool the candidate
 ```
 
 ## Quick start

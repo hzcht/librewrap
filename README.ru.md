@@ -30,11 +30,13 @@ sequenceDiagram
     C->>W: chat completion
     W->>A: попытка (failover_deadline_sec)
     A-->>W: 429 квота / 5xx / timeout
-    Note over W: cooldown кандидата; provider-wide при квоте или 401/403;<br/>другие провайдеры пробуются первыми
+    Note over W: cooldown кандидата, provider-wide при квоте или 401/403
+    Note over W: другие провайдеры пробуются первыми
     W->>B: следующий кандидат
     B-->>W: 200 + первый SSE data-чанк
     W-->>C: поток (stream_idle_timeout_sec после первого байта)
-    Note over W,C: после первого байта failover нет;<br/>2 не-клиентских обрыва за 10 минут охлаждают кандидата
+    Note over W,C: после первого байта failover нет
+    Note over W,C: 2 не-клиентских обрыва за 10 минут охлаждают кандидата
 ```
 
 ## Быстрый старт
