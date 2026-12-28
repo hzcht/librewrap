@@ -1,0 +1,194 @@
+# Development
+
+Developer guide for librewrap. Behavior contracts live in `docs/ARCH.md` and package
+`doc.go` files; release history lives in `CHANGELOG.md`.
+
+## Toolchain and local loop
+
+- Go 1.27.5 (`GOTOOLCHAIN=auto`; `go.mod` requires it).
+- PowerShell on Windows for a local serve; `go test -race` needs cgo/gcc and should be
+  run in WSL or CI.
+- No new external dependencies (stdlib plus the existing `gopkg.in/yaml.v3`).
+
+```powershell
+# Validate config and env references (no network calls).
+go run ./cmd/librewrap --config config.yaml --env-file .env --dry-run
+
+# Build the binary used by the local service.
+go build -o data/librewrap.exe ./cmd/librewrap
+
+# Run interactively (Ctrl+C / POST /admin/shutdown stops it).
+go run ./cmd/librewrap --config config.yaml --env-file .env
+
+# Install/run as detached local process; restart appends to data/librewrap.log.
+.\data\librewrap.exe restart --config config.yaml --env-file .env --log-file data\librewrap.log
+.\data\librewrap.exe stop --config config.yaml --env-file .env
+```
+
+`config.yaml`, `.env`, `tokens.txt` and `data/` are gitignored. Never print, copy or
+commit secret values; tests must use dummy `t.Setenv` values.
+
+## Layout
+
+| Path | Responsibility |
+|---|---|
+| `cmd/librewrap/main.go` | Flag/subcommand parsing, `serve`, logger setup, dry-run/ledger output. |
+| `cmd/librewrap/lifecycle.go` | PID file, health checks, `stop`/`restart`, detached spawn, fresh-`.env` loader, config watcher with debounce. |
+| `cmd/librewrap/opencodecfg.go` | Builds the `providers.librewrap` JSON snippet; never embeds a real key. |
+| `cmd/librewrap/proc_*.go` | Platform-specific detached-process attributes. |
+| `internal/config` | Strict YAML (`KnownFields`), `${ENV}` expansion, defaults, validation, strategies, provider guards; contract in `doc.go`. |
+| `internal/netx` | Per-provider HTTP transport with explicit route (`proxy_url` → `proxy.url` → environment). |
+| `internal/budget` | JSON ledger Guard: `Reserve` → `Commit`, daily/monthly caps, atomic replace, `UpdateLimits`. |
+| `internal/proxy/server.go` | `Server`, `serverState` atomic snapshot, `Reload`, `Handler` routes/auth, sticky key store, key pool, model listing. |
+| `internal/proxy/handler.go` | `handleChat`, preflight errors, budget reserve, token resolution, request logs. |
+| `internal/proxy/upstream.go` | Attempt queue, failover deadline, key rotation, streaming relay, stream idle timeout. |
+| `internal/proxy/health.go` | Candidate/provider cooldowns, reasons, `Retry-After`/quota reset parsing hooks, `/stats` cooldown views. |
+| `internal/proxy/classify.go` | Failure classification, quota markers/reset parsing, capability/context filtering, lineage hashes, alias limits. |
+| `internal/proxy/balance.go` | `balanced` ordering, UTC-day load counters, proactive provider quota guards, `/stats.provider_usage`. |
+| `internal/proxy/state.go` | Optional atomic state snapshot (`server.state_file`): load, dirty flush, shutdown flush. |
+| `internal/proxy/stats.go` | In-memory counters, recent-requests ring, `/stats` response and access rule. |
+| `internal/proxy/tooljson.go` | Post-response `bad_tool_json` validation (non-stream and SSE delta accumulator). |
+| `internal/proxy/helpers.go` | Sticky fingerprints, token/cost estimates, usage extraction, candidate helpers. |
+| `internal/probe` | Manual zero-cost CLI probe (`--tools`, `--stream`); skips paid models. |
+| `internal/doctor` | Read-only diagnostics: config/env names, provider catalogs, local health/stats, budget, opencode checks. |
+| `internal/envfile` | `KEY=VALUE` parser: `Load` (existing env wins) and `ReadMap` (fresh reload/doctor map). |
+
+## Invariants to preserve
+
+`docs/ARCH.md`, README and package doc comments list the full contracts. The quick checklist:
+
+- `/v1/chat/completions` is transport-only: only `model` and
+  `stream_options.include_usage` may be rewritten. Never trim/summarize messages,
+  inject DAGs/caches/classifiers or add hidden retries after the first client write.
+- Pools are zero-cost only; paid models require a `direct` alias with
+  `budget_guard_enforced: true` and fallback disabled. Never fall back to paid.
+- Failover only before the first meaningful SSE `data:` chunk and before any client
+  write; bounded by `failover_deadline_sec`. Mid-stream errors pass through.
+- Config secrets are `${ENV}` references only; literal keys fail at load. Logs,
+  `/stats` and the state file never contain keys, bodies or prompt text.
+- A new behavior/config/API/CLI change updates `CHANGELOG.md` under `## Unreleased`.
+
+## Changing code
+
+### Add a provider, model or alias
+
+1. Add the key variable to the local `.env` (from `tokens.txt`, never into YAML).
+2. Add the provider block in `config.yaml`: `base_url`, `api_key` (or `api_keys`),
+   `models` with `upstream_name` and prices. Pool models must have zero prices. Set
+   `context_window`, `max_output_tokens`, `supports_tools` when known; optional
+   `max_in_flight`, `max_requests_per_minute`, `max_requests_per_day`, `models_url`.
+3. Add pool entries with `priority` under the desired alias; use `type: direct` +
+   `budget_guard_enforced: true` for paid models. `strategy: balanced` is the local
+   default for free pools.
+4. Verify with `--dry-run`, `librewrap doctor --json`, and
+   `librewrap probe --tools --stream --json`; then sync
+   `librewrap opencode-config` limits with `~/.config/opencode/opencode.jsonc`.
+5. Record the dated verification and known limits in `docs/FREE_MODELS.md`; add a
+   `CHANGELOG.md` entry.
+
+### Add a config field
+
+Update `internal/config/types.go` (yaml tag), `defaults.go` if it has a default,
+`validate.go` (bounds/restrictions), config tests, `config.example.yaml`,
+`README.md`, `docs/ARCH.md`, `internal/config/doc.go` and `CHANGELOG.md`. If changing
+it live is unsafe, reject the change in `Server.Reload`.
+
+### Add a failure class or quota marker
+
+- Quota tokens live in `quotaTokens` in `internal/proxy/classify.go`; add cases to
+  `internal/proxy/classify_unit_test.go`.
+- Failure classes map in `failureClassForStatus`, `retryableFailureClass` and
+  `reasonForFailure`. Keep the health reason, `attempt failed` log `class`,
+  `/stats.cooldowns.reason` and docs aligned.
+- Cooldown/provider reorder/retry ordering lives in `upstream.go` and `health.go`; add
+  an `httptest` integration test in `internal/proxy` for the request path.
+
+### Add a `/stats` field
+
+Keep `counters` comparable (scalar fields only; existing tests compare against
+`counters{}`). Record under the existing `statsTracker` mutex, expose in
+`statsResponse`, cover with a `stats_test.go`/roadmap test, and update
+`README.md`, `docs/ARCH.md` and `internal/proxy/doc.go`.
+
+### Add a route, flag or subcommand
+
+Wire it in `cmd/librewrap/main.go` or `internal/proxy/server.go`; update auth/access
+rules (`/healthz` public, `/stats` and `/admin/*` loopback or bearer when
+`server.api_key` is set); add CLI/endpoint tests; update README endpoint/CLI tables
+and `CHANGELOG.md`.
+
+## Testing and gate
+
+```powershell
+gofumpt -l .                                  # must print nothing; fix with gofumpt -w .
+go build ./...
+go vet ./...
+go test ./... -count=1
+go test ./internal/proxy -run TestQuotaExhaustion -count=1
+go test ./internal/... -coverprofile cover.out -count=1
+go tool cover -func cover.out                 # internal target >= 80% per package
+golangci-lint run ./...
+gosec ./...
+govulncheck ./...
+go mod verify
+deadcode ./...
+go run ./cmd/librewrap --config config.yaml --env-file .env --dry-run
+```
+
+- Unit/integration tests use `httptest` servers and temp dirs; no real network calls
+  or real secrets. `internal/proxy` helpers: `newTestProxy`, `newFlowProxy`,
+  `newProviderServer`, `doChat`, `getStats`; persistence tests are in `state_test.go`;
+  CLI lifecycle tests use the helper-process pattern in `cmd/librewrap/helpers_test.go`.
+- Do not weaken tests, lint/security config or checks to pass; `//nolint`/`#nosec`
+  requires an inline justification (existing exceptions are platform/URL checks).
+- `go test -race` cannot run on this Windows host (no cgo/gcc); run it in WSL/CI.
+- `cover.out`, `*.exe`, `data/` and logs are local artifacts; never commit them.
+
+## Debugging
+
+- Structured logs are JSON lines in `data/librewrap.log` (or stderr):
+  - `request completed`: `request_id` (exactly once per line), `alias`, `status`,
+    `attempts`, `duration_ms`, `provider`/`model`, `route`, `ttft_ms`, tokens/cost
+    when enabled, `error_code`, `stream_break`, `last_error_class`,
+    `last_upstream_status`.
+  - `attempt failed`: `request_id`, `alias`, `provider`, `model`, `attempt`,
+    `status`, `class`, `duration_ms`, `retry_after`, `reset_delay_sec`, `error`.
+  - `stream ended with error after first byte`: `request_id`, `alias`,
+    `provider`, `model`, `stream_break`, `class`, `err`.
+  - lifecycle/state: `config reloaded` (`changed`), `config reload skipped`
+    (`no_changes`), `config reload rejected`, `state loaded`, `state file ignored`,
+    `provider quota guard skipped candidate`, `provider queue wait` (`queued_wait_ms`).
+- Read-only snapshots:
+  `Invoke-RestMethod http://127.0.0.1:18080/stats | ConvertTo-Json -Depth 8`.
+  Key blocks: `budget`, `aliases`/`providers` counters, `cooldowns` (`reason`,
+  `cooling_until`), `provider_cooldowns`, `provider_usage`, `provider_keys`,
+  `recent_requests`, `unexpected_cost`, `bad_tool_json_total`,
+  `quota_exhausted_total`, `stream_breaks_total`.
+- `librewrap doctor --json` checks config/env names, provider catalogs, local
+  health/stats, budget, opencode.jsonc limits and staleness; it does not call chat.
+- `librewrap probe --tools --stream --json` verifies real zero-cost chat/tool/SSE paths
+  and skips paid models.
+- `server.state_file` (`data/librewrap.state.json` locally) persists load counters,
+  proactive quota windows, active cooldowns and stream-break timestamps; it is
+  readable JSON with no secrets. Delete it to start clean; corrupt files are ignored.
+
+## Release checklist
+
+1. Update `CHANGELOG.md`: move `Unreleased` entries under `## [X.Y.Z] - YYYY-MM-DD`.
+2. Bump `buildVersion` in `cmd/librewrap/main.go`; update `CHANGELOG.md`, README/ARCH/FREE_MODELS and `doc.go` if behavior changed.
+3. Update README/ARCH/FREE_MODELS/documentation tables and `doc.go` if behavior changed.
+4. Run the full gate above; build `data/librewrap.exe`.
+5. Graceful stop → replace binary → `restart`, verify `/healthz` version, `doctor`,
+   `/stats`, a zero-cost smoke request and (when needed) state persistence across
+   restart. Note restart-only config changes: `server.listen`,
+   `budget_guard.storage_path`, `budget_guard.currency`, `server.state_file`.
+
+## Known limitations
+
+- Local proactive request guards are conservative estimates in fixed UTC windows, not
+  provider quota accounting; remaining quota is learned from upstream 429/reset data.
+- Sticky pins and lineage hashes stay in memory (reset on restart); `state_file`
+  restores cooldowns/load/quota windows only. Key-index cooldowns are memory-only.
+- `doctor` checks `/models` reachability, not chat quota; use `probe` for chat.
+- No git repository/CI is wired in the current workspace; `go test -race` is a
+  WSL/CI-only check.

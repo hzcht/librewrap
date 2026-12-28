@@ -1,0 +1,235 @@
+package proxy
+
+import (
+	"math"
+	"sort"
+	"time"
+
+	"librewrap/internal/config"
+)
+
+// providerQuotaState holds proactive local counters for provider rate guards.
+// Counters use fixed UTC minute/day windows and are in-memory only.
+type providerQuotaState struct {
+	minuteStart time.Time
+	minuteCount int
+	dayStart    time.Time
+	dayCount    int
+}
+
+// providerQuotaInfo is the read-only /stats view of proactive provider quotas.
+type providerQuotaInfo struct {
+	RequestsPerMinute    int `json:"requests_per_minute"`
+	MaxRequestsPerMinute int `json:"max_requests_per_minute,omitempty"`
+	RequestsPerDay       int `json:"requests_per_day"`
+	MaxRequestsPerDay    int `json:"max_requests_per_day,omitempty"`
+	MinuteResetsInSec    int `json:"minute_resets_in_sec,omitempty"`
+	DayResetsInSec       int `json:"day_resets_in_sec,omitempty"`
+}
+
+func (s *Server) now() time.Time {
+	if s.clock != nil {
+		return s.clock()
+	}
+	return time.Now()
+}
+
+func (s *Server) ensureLoadDayLocked(now time.Time) {
+	day := now.UTC().Format("2006-01-02")
+	if s.loadDay == day {
+		return
+	}
+	s.loadDay = day
+	for name := range s.providerLoad {
+		s.providerLoad[name] = 0
+	}
+	for key := range s.modelLoad {
+		s.modelLoad[key] = 0
+	}
+}
+
+// recordAttemptLoad increments UTC-day provider/model attempt counters used
+// by the balanced strategy. It counts upstream attempts, including failures.
+func (s *Server) recordAttemptLoad(provider, model string, now time.Time) {
+	s.quotaMu.Lock()
+	defer s.quotaMu.Unlock()
+	s.ensureLoadDayLocked(now)
+	s.providerLoad[provider]++
+	s.modelLoad[healthKey(candidate{provider: provider, model: model})]++
+	s.markStateDirty()
+}
+
+// sortBalanced orders candidates for the balanced strategy: lower priority
+// numbers stay first, then providers with fewer attempts today, then models
+// with fewer attempts today. Equal scores keep config order (stable sort).
+func (s *Server) sortBalanced(cands []candidate, alias *config.Alias) {
+	if len(cands) < 2 {
+		return
+	}
+	priorities := make(map[string]int, len(alias.Pool))
+	for _, e := range alias.Pool {
+		priorities[healthKey(candidate{provider: e.Provider, model: e.Model})] = e.Priority
+	}
+	now := s.now()
+	s.quotaMu.Lock()
+	s.ensureLoadDayLocked(now)
+	provLoad := make(map[string]int64, len(cands))
+	modLoad := make(map[string]int64, len(cands))
+	for _, c := range cands {
+		key := healthKey(c)
+		provLoad[c.provider] = s.providerLoad[c.provider]
+		modLoad[key] = s.modelLoad[key]
+	}
+	s.quotaMu.Unlock()
+	sort.SliceStable(cands, func(i, j int) bool {
+		ki, kj := healthKey(cands[i]), healthKey(cands[j])
+		pi, pj := priorities[ki], priorities[kj]
+		if pi != pj {
+			return pi < pj
+		}
+		li, lj := provLoad[cands[i].provider], provLoad[cands[j].provider]
+		if li != lj {
+			return li < lj
+		}
+		return modLoad[ki] < modLoad[kj]
+	})
+}
+
+func (s *Server) quotaStateLocked(provider string, now time.Time) *providerQuotaState {
+	st := s.quotaStates[provider]
+	if st == nil {
+		st = &providerQuotaState{}
+		s.quotaStates[provider] = st
+	}
+	minStart := now.UTC().Truncate(time.Minute)
+	if !st.minuteStart.Equal(minStart) {
+		st.minuteStart = minStart
+		st.minuteCount = 0
+	}
+	dayStart := now.UTC().Truncate(24 * time.Hour)
+	if !st.dayStart.Equal(dayStart) {
+		st.dayStart = dayStart
+		st.dayCount = 0
+	}
+	return st
+}
+
+func quotaBlockCheck(st *providerQuotaState, prov *config.Provider, now time.Time) (bool, time.Duration) {
+	var blocked bool
+	var wait time.Duration
+	if prov.MaxRequestsPerMinute > 0 && st.minuteCount >= prov.MaxRequestsPerMinute {
+		blocked = true
+		if d := st.minuteStart.Add(time.Minute).Sub(now); d > wait {
+			wait = d
+		}
+	}
+	if prov.MaxRequestsPerDay > 0 && st.dayCount >= prov.MaxRequestsPerDay {
+		blocked = true
+		if d := st.dayStart.Add(24 * time.Hour).Sub(now); d > wait {
+			wait = d
+		}
+	}
+	if blocked && wait <= 0 {
+		wait = time.Second
+	}
+	return blocked, wait
+}
+
+// quotaBlocked reports whether a provider already reached its configured
+// proactive minute/day request limits. It does not mutate counters.
+func (s *Server) quotaBlocked(provider string, prov *config.Provider, now time.Time) (bool, time.Duration) {
+	if prov == nil || (prov.MaxRequestsPerMinute == 0 && prov.MaxRequestsPerDay == 0) {
+		return false, 0
+	}
+	s.quotaMu.Lock()
+	defer s.quotaMu.Unlock()
+	st := s.quotaStateLocked(provider, now)
+	return quotaBlockCheck(st, prov, now)
+}
+
+// takeProviderQuota atomically checks the provider guard and consumes one
+// request slot when allowed. Returns the wait time when blocked.
+func (s *Server) takeProviderQuota(provider string, prov *config.Provider, now time.Time) (bool, time.Duration) {
+	if prov == nil {
+		return false, 0
+	}
+	s.quotaMu.Lock()
+	defer s.quotaMu.Unlock()
+	st := s.quotaStateLocked(provider, now)
+	if blocked, wait := quotaBlockCheck(st, prov, now); blocked {
+		return false, wait
+	}
+	st.minuteCount++
+	st.dayCount++
+	s.markStateDirty()
+	return true, 0
+}
+
+// filterByProviderQuota removes candidates whose provider reached its
+// proactive limits. When every candidate is blocked it returns allBlocked with
+// the earliest reset delay (like allCooling) so the request fails fast with 429.
+func (s *Server) filterByProviderQuota(cfg *config.Config, cands []candidate) ([]candidate, cooldownStatus, bool) {
+	now := s.now()
+	available := make([]candidate, 0, len(cands))
+	blockedAny := false
+	var earliest time.Duration
+	for _, c := range cands {
+		prov := cfg.Providers[c.provider]
+		blocked, wait := s.quotaBlocked(c.provider, prov, now)
+		if blocked {
+			blockedAny = true
+			if earliest == 0 || wait < earliest {
+				earliest = wait
+			}
+			continue
+		}
+		available = append(available, c)
+	}
+	if len(available) == 0 && blockedAny {
+		sec := int(math.Ceil(earliest.Seconds()))
+		if sec < 1 {
+			sec = 1
+		}
+		return nil, cooldownStatus{saw429: true, retryAfterSec: sec}, true
+	}
+	return available, cooldownStatus{}, false
+}
+
+// providerUsageSnapshot reports proactive quota usage and reset countdowns.
+func (s *Server) providerUsageSnapshot(cfg *config.Config) map[string]providerQuotaInfo {
+	now := s.now()
+	s.quotaMu.Lock()
+	defer s.quotaMu.Unlock()
+	out := make(map[string]providerQuotaInfo, len(cfg.Providers))
+	for name, prov := range cfg.Providers {
+		if prov == nil {
+			continue
+		}
+		st := s.quotaStates[name]
+		info := providerQuotaInfo{
+			MaxRequestsPerMinute: prov.MaxRequestsPerMinute,
+			MaxRequestsPerDay:    prov.MaxRequestsPerDay,
+		}
+		if st != nil {
+			// Normalize window counters without creating state for idle providers.
+			minStart := now.UTC().Truncate(time.Minute)
+			dayStart := now.UTC().Truncate(24 * time.Hour)
+			if st.minuteStart.Equal(minStart) {
+				info.RequestsPerMinute = st.minuteCount
+			}
+			if st.dayStart.Equal(dayStart) {
+				info.RequestsPerDay = st.dayCount
+			}
+			if prov.MaxRequestsPerMinute > 0 && info.RequestsPerMinute > 0 {
+				info.MinuteResetsInSec = int(math.Ceil(minStart.Add(time.Minute).Sub(now).Seconds()))
+			}
+			if prov.MaxRequestsPerDay > 0 && info.RequestsPerDay > 0 {
+				info.DayResetsInSec = int(math.Ceil(dayStart.Add(24 * time.Hour).Sub(now).Seconds()))
+			}
+		}
+		if prov.MaxRequestsPerMinute > 0 || prov.MaxRequestsPerDay > 0 || info.RequestsPerMinute > 0 || info.RequestsPerDay > 0 {
+			out[name] = info
+		}
+	}
+	return out
+}

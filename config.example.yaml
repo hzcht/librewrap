@@ -1,0 +1,349 @@
+# librewrap example config. Copy to config.yaml (gitignored), export the referenced
+# env variables or pass them with --env-file .env. Unknown fields are rejected.
+# Provider URLs, model ids and RedMadRouter prices were verified 2026-12-27/28;
+# availability, quotas and prices change, so re-check with `librewrap doctor` and
+# `librewrap probe --tools --stream`; see docs/FREE_MODELS.md for the current snapshot
+# and CHANGELOG.md for release history.
+version: "1"
+
+server:
+  listen: "127.0.0.1:8080"   # change if the port is busy (e.g. 127.0.0.1:18080)
+  # Optional client auth for OpenCode. Leave unset on loopback for no auth.
+  # api_key: "${LIBREWRAP_API_KEY}"
+  read_timeout_sec: 30
+  # Max wait for upstream headers + first meaningful SSE `data:` chunk per attempt.
+  first_token_timeout_sec: 20
+  idle_timeout_sec: 60
+  # Total deadline for the pre-first-token failover phase across all attempts.
+  # Once the first byte is streamed to the client, the request is no longer bounded by it.
+  failover_deadline_sec: 45
+  # During SSE relay, abort a stream that produces no bytes for this long.
+  # The stream is not retried after the first byte; repeated non-client breaks
+  # (2 within 10 minutes) cool the candidate down.
+  stream_idle_timeout_sec: 90
+  # PID file written by serve and used by `librewrap stop` / `librewrap restart`.
+  pid_file: "./data/librewrap.pid"
+  # Optional operational state file: balanced load counters, proactive quota
+  # windows, candidate/provider cooldowns and stream-break timestamps survive
+  # restarts. Never contains API keys, prompts or sticky pins. Empty disables.
+  state_file: "./data/librewrap.state.json"
+  # Poll config.yaml and --env-file for changes and hot-reload (listen, ledger
+  # storage_path and currency still require a restart).
+  watch_config: false
+
+# Explicit upstream route. Empty url uses HTTP_PROXY/HTTPS_PROXY/NO_PROXY from the
+# environment; "direct" disables proxying; otherwise an http, https, socks5 or
+# socks5h proxy URL. A provider's proxy_url overrides this (also "direct" or URL).
+proxy:
+  url: ""   # e.g. "http://127.0.0.1:7890" or "socks5://127.0.0.1:1080"
+
+# A 429/5xx, model capability failure (400/404/413/422) or pre-first-byte failure
+# puts a pool candidate in cooldown. Provider quota exhaustion (free tier limit,
+# insufficient_quota, insufficient balance, add credits, ...) opens a provider-wide
+# quota cooldown until the reported reset (capped at 7 days) and skips every model/key
+# of that provider; 401/403 opens a provider-wide key_invalid cooldown for single-key
+# providers. Cooling candidates are skipped; on 5xx/transport failures remaining
+# candidates of other providers are tried before the failing provider's other models.
+# If all are cooling or proactively over quota the request fails with Retry-After
+# before any upstream call. Reasons and cooling_until are exposed in /stats.
+pool_health:
+  enabled: true
+  base_cooldown_sec: 30       # first failure; doubles per consecutive failure
+  max_cooldown_sec: 300       # cap, also caps Retry-After-derived cooldown
+  # Eject a zero-cost pool candidate when upstream reports usage.cost > 0.
+  eject_on_paid_usage: true
+
+logging:
+  level: "info"       # debug | info | warn | error
+  format: "json"      # json | console
+  log_tokens_count: true
+  log_spending: true
+
+budget_guard:
+  currency: "RUB"     # every provider currency must match (no FX conversion)
+  limits:
+    daily: 150.00     # 0 = unlimited
+    monthly: 2000.00  # 0 = unlimited
+  storage_path: "./data/usage.json"
+  # Conservative output-token assumption when the request has no max_tokens.
+  # Keep it at or above the largest paid model max_output_tokens.
+  assumed_max_output_tokens: 16384
+  on_limit_exceeded:
+    http_status: 402
+    error_type: "budget_exceeded"
+    message: "Budget Guard: daily/monthly limit reached. Switch to librewrap/free or raise the limit."
+
+usage_fallback:
+  enabled: true
+  tokenizer: "chars_div_4"
+  include_usage_in_stream: true
+
+providers:
+  tokenharbor:
+    base_url: "https://tokenharbor.ai/v1"
+    api_key: "${TOKENHARBOR_API_KEY}"
+    currency: "RUB"
+    timeout_sec: 90
+    # max_in_flight: 4           # optional per-provider concurrency cap (requests queue)
+    # Proactive local request guards (0/unset = unlimited). Counted on every
+    # upstream attempt in fixed UTC minute/day windows; over-limit providers are
+    # skipped before calling upstream and shown in /stats.provider_usage.
+    # max_requests_per_minute: 10
+    # max_requests_per_day: 100
+    # Optional catalog URL for `librewrap doctor` when the chat base_url has no /models
+    # endpoint (for example an OpenAI-compatible compatibility path):
+    # models_url: "https://api.example.com/v1/models"
+    models:
+      deepseek-v4-flash:free:
+        upstream_name: "deepseek-v4-flash:free"
+        cost_per_1m_input: 0.0
+        cost_per_1m_output: 0.0
+        # Capability metadata: used for context/tools filtering, /v1/models and
+        # opencode-config. Models without context_window are not filtered by size
+        # (doctor warns); keep max_output_tokens conservative when not published.
+        context_window: 1000000
+        max_output_tokens: 32768
+      deepseek-v4.1-flash:free:
+        upstream_name: "deepseek-v4.1-flash:free"
+        cost_per_1m_input: 0.0
+        cost_per_1m_output: 0.0
+        context_window: 1048576
+      mimo-v2.6-flash:free:
+        upstream_name: "mimo-v2.6-flash:free"
+        cost_per_1m_input: 0.0
+        cost_per_1m_output: 0.0
+        context_window: 1048576
+      mimo-v2.5:free:
+        upstream_name: "mimo-v2.5:free"
+        cost_per_1m_input: 0.0
+        cost_per_1m_output: 0.0
+        context_window: 1048576
+
+  openrouter:
+    base_url: "https://openrouter.ai/api/v1"
+    api_key: "${OPENROUTER_API_KEY}"
+    currency: "RUB"
+    timeout_sec: 90
+    models:
+      # Meta-router (picks a random free model upstream): keep it in an explicit
+      # opt-in pool, not in the deterministic librewrap/free pool.
+      openrouter/free:
+        upstream_name: "openrouter/free"
+        cost_per_1m_input: 0.0
+        cost_per_1m_output: 0.0
+        context_window: 200000
+      nvidia/nemotron-3.5-lightning:free:
+        upstream_name: "nvidia/nemotron-3.5-lightning:free"
+        cost_per_1m_input: 0.0
+        cost_per_1m_output: 0.0
+        context_window: 1000000
+        max_output_tokens: 65536
+      nvidia/nemotron-3.5-super-vl:free:
+        upstream_name: "nvidia/nemotron-3.5-super-vl:free"
+        cost_per_1m_input: 0.0
+        cost_per_1m_output: 0.0
+        context_window: 1000000
+        max_output_tokens: 131072
+      nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free:
+        upstream_name: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
+        cost_per_1m_input: 0.0
+        cost_per_1m_output: 0.0
+        context_window: 256000
+        max_output_tokens: 65536
+      recursive/flint-v1.1:free:
+        upstream_name: "recursive/flint-v1.1:free"
+        cost_per_1m_input: 0.0
+        cost_per_1m_output: 0.0
+        context_window: 262144
+        max_output_tokens: 235929
+
+  anyapi:
+    base_url: "https://api.anyapi.ai/v1"
+    api_key: "${ANYAPI_API_KEY}"
+    currency: "RUB"
+    timeout_sec: 90
+    # Multi-key rotation example: each entry must be a ${ENV} reference.
+    # Rotate keys round-robin; 429/401/403 cools only the failing key index.
+    # api_key is optional when api_keys is set.
+    # api_keys: ["${ANYAPI_API_KEY}", "${ANYAPI_API_KEY_BACKUP}"]
+    models:
+      nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free:
+        upstream_name: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
+        cost_per_1m_input: 0.0
+        cost_per_1m_output: 0.0
+        context_window: 256000
+        max_output_tokens: 65536
+      nvidia/nemotron-3.5-lightning:free:
+        upstream_name: "nvidia/nemotron-3.5-lightning:free"
+        cost_per_1m_input: 0.0
+        cost_per_1m_output: 0.0
+        context_window: 1000000
+        max_output_tokens: 65536
+
+  pollinations:
+    base_url: "https://text.pollinations.ai/openai"
+    api_key: "${POLLINATIONS_API_KEY}"
+    currency: "RUB"
+    timeout_sec: 30
+    models:
+      openai-fast:
+        upstream_name: "openai-fast"
+        cost_per_1m_input: 0.0
+        cost_per_1m_output: 0.0
+        # supports_tools: false   # defaults to true; set false for text-only models
+
+  redmadrouter:
+    base_url: "https://api.redmadrouter.ru/v1"
+    api_key: "${REDMADROUTER_API_KEY}"
+    currency: "RUB"
+    timeout_sec: 180
+    # The provider reports usage.cost in RUB; prefer it over local price math.
+    trust_usage_cost: true
+    models:
+      deepseek-v4-pro:
+        upstream_name: "deepseek-v4-pro"
+        # Public RedMadRouter price list, RUB per 1M tokens incl. VAT (2026-12-27).
+        cost_per_1m_input: 154.2409
+        cost_per_1m_output: 462.7226
+        context_window: 1000000
+        max_output_tokens: 16384
+
+aliases:
+  # Main free pool: explicit tools-capable models with >=128k context. Sticky per
+  # session, priority ordered (healthy providers first), failover only before the
+  # first SSE data chunk, never falls back to paid. Quota-exhausted providers are
+  # parked until reset and skipped for the rest of the request.
+  librewrap/free:
+    type: "pool"
+    # round_robin | priority | balanced. balanced spreads new sessions across
+    # least-used providers/models within each priority tier (sticky pins stay
+    # first); balances use UTC-day attempt counters.
+    strategy: "balanced"
+    budget_guard_enforced: false
+    sticky:
+      enabled: true
+      header: "X-Session-ID"
+      # Without the header: body prompt_cache_key/user, metadata.session_id/
+      # conversation_id, conversation fingerprint (with compaction lineage),
+      # then client hash. Values are never logged.
+      fallback_to_client_hash: true
+      ttl_sec: 3600
+    # Optional reporting override for /v1/models and `librewrap opencode-config`.
+    # Without an override a pool reports the minimum positive value across its
+    # candidates. Keep these in sync with opencode.jsonc; doctor warns on mismatch.
+    context_window: 256000
+    max_output_tokens: 65536
+    pool:
+      - provider: "anyapi"
+        model: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
+        priority: 1
+      - provider: "anyapi"
+        model: "nvidia/nemotron-3.5-lightning:free"
+        priority: 1
+      - provider: "openrouter"
+        model: "nvidia/nemotron-3.5-lightning:free"
+        priority: 2
+      - provider: "openrouter"
+        model: "nvidia/nemotron-3.5-super-vl:free"
+        priority: 2
+      - provider: "openrouter"
+        model: "recursive/flint-v1.1:free"
+        priority: 2
+      - provider: "tokenharbor"
+        model: "deepseek-v4-flash:free"
+        priority: 3
+      - provider: "tokenharbor"
+        model: "deepseek-v4.1-flash:free"
+        priority: 3
+      - provider: "tokenharbor"
+        model: "mimo-v2.6-flash:free"
+        priority: 3
+      - provider: "tokenharbor"
+        model: "mimo-v2.5:free"
+        priority: 3
+    fallback_policy:
+      retry_on_status: [404, 408, 429, 500, 502, 503, 504]
+      # max_retries omitted/null = try every candidate (bounded by failover_deadline_sec).
+      # max_retries: 3
+      fallback_until_first_byte_only: true
+
+  # Low-latency explicit pool.
+  librewrap/free-fast:
+    type: "pool"
+    strategy: "priority"
+    budget_guard_enforced: false
+    sticky:
+      enabled: true
+      header: "X-Session-ID"
+      fallback_to_client_hash: true
+      ttl_sec: 3600
+    pool:
+      - provider: "anyapi"
+        model: "nvidia/nemotron-3.5-lightning:free"
+        priority: 1
+      - provider: "openrouter"
+        model: "nvidia/nemotron-3.5-lightning:free"
+        priority: 2
+      - provider: "tokenharbor"
+        model: "deepseek-v4-flash:free"
+        priority: 3
+      - provider: "tokenharbor"
+        model: "deepseek-v4.1-flash:free"
+        priority: 3
+      - provider: "tokenharbor"
+        model: "mimo-v2.6-flash:free"
+        priority: 3
+      - provider: "pollinations"
+        model: "openai-fast"
+        priority: 4
+    fallback_policy:
+      retry_on_status: [404, 408, 429, 500, 502, 503, 504]
+      fallback_until_first_byte_only: true
+
+  # Reasoning-first explicit pool.
+  librewrap/free-reasoning:
+    type: "pool"
+    strategy: "priority"
+    budget_guard_enforced: false
+    sticky:
+      enabled: true
+      header: "X-Session-ID"
+      fallback_to_client_hash: true
+      ttl_sec: 3600
+    pool:
+      - provider: "anyapi"
+        model: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
+        priority: 1
+      - provider: "openrouter"
+        model: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
+        priority: 2
+    fallback_policy:
+      retry_on_status: [404, 408, 429, 500, 502, 503, 504]
+      fallback_until_first_byte_only: true
+
+  # Opt-in meta-router pool (openrouter/free chooses the upstream free model).
+  librewrap/free-router:
+    type: "pool"
+    strategy: "priority"
+    budget_guard_enforced: false
+    sticky:
+      enabled: true
+      header: "X-Session-ID"
+      fallback_to_client_hash: true
+      ttl_sec: 3600
+    pool:
+      - provider: "openrouter"
+        model: "openrouter/free"
+        priority: 1
+    fallback_policy:
+      retry_on_status: [404, 408, 429, 500, 502, 503, 504]
+      fallback_until_first_byte_only: true
+
+  # Paid synthesis: direct route, no fallback, Budget Guard enforced.
+  librewrap/premium:
+    type: "direct"
+    provider: "redmadrouter"
+    model: "deepseek-v4-pro"
+    budget_guard_enforced: true
+    fallback_policy:
+      enabled: false

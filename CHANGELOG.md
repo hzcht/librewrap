@@ -1,0 +1,142 @@
+# Changelog
+
+Notable changes to librewrap. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
+versions track `buildVersion` in `cmd/librewrap/main.go`.
+
+## [Unreleased]
+
+## [0.7.0] - 2026-12-29
+
+### Added
+
+- Developer documentation: `docs/DEVELOPMENT.md` with local workflow, package map,
+  testing/gate, debugging, extension guides and release checklist.
+
+### Changed
+
+- Project renamed from **ai_wrap** to **librewrap**: Go module, binary/CLI, health
+  service identity, response headers (`X-Librewrap-*`), environment variable
+  `LIBREWRAP_API_KEY`, local guard/message wording, default PID/log/state file names,
+  aliases (`librewrap/free`, `librewrap/premium`, ...), tests, docs and OpenCode
+  provider/model references.
+- OpenCode config now uses provider `librewrap` and `librewrap/<model>` model IDs;
+  `librewrap opencode-config` and `doctor` emit/check that provider key.
+- Documentation audit: `docs/FREE_MODELS.md` is now a concise, dated verification
+  snapshot instead of an append-only diary; README, `docs/ARCH.md` and package doc
+  comments were aligned with current behavior.
+- README rewritten as a concise bilingual guide (English `README.md`, Russian
+  `README.ru.md`) with Mermaid request-flow and failover diagrams.
+- `.gitignore` hardened against secret leaks: `tokens.txt`, `config.yaml`, `.env`,
+  `.env.*` (except `.env.example`), `*.key`, `secrets/` and `data/` stay untracked;
+  config still rejects literal API keys.
+
+## [0.6.0] - 2026-12-28
+
+### Added
+
+- Optional `server.state_file` persistent operational snapshot: balanced UTC-day load
+  counters, proactive quota windows, active candidate/provider cooldowns and active
+  stream-break timestamps.
+- Startup restore in `proxy.New` (`state loaded` log; missing, corrupt or unsupported
+  files are ignored with a warning; expired entries are dropped).
+- 30-second dirty-flush loop in `serve` plus final flush on shutdown; atomic
+  temp-file + rename write with `0600` permissions.
+- `FlushState()` and `StartStatePersistence()` proxy APIs for embedding and tests.
+
+### Changed
+
+- `/admin/reload` rejects `server.state_file` changes without restart; hot reload
+  continues to preserve in-memory state.
+- Local config enables `./data/librewrap.state.json`; `config.example.yaml`, README
+  and ARCH.md document the state file and its exclusions.
+
+### Security
+
+- State snapshots never contain API keys, request bodies/prompts, sticky pins or
+  lineage hashes; the local config backup containing a literal key remains removed.
+
+## [0.5.0] - 2026-12-28
+
+### Added
+
+- `balanced` pool strategy: within priority tiers chooses the provider with the fewest
+  UTC-day attempts, then the model with the fewest attempts; sticky pins stay first;
+  load increments on every upstream attempt.
+- Proactive provider guards `max_requests_per_minute` and `max_requests_per_day`
+  with fixed UTC windows, selection filtering, concurrent-attempt check, and
+  `/stats.provider_usage` (limits, usage, reset countdowns).
+- Quota markers for `insufficient balance` / `insufficient_balance`, `quota_exhausted`,
+  `free_quota_exhausted`, `add credits`, `credit(s) insufficient`, `add a card`,
+  `billing_no_api_budget`, `payment/subscription required`.
+
+### Changed
+
+- 5xx, transport errors and timeouts now try other providers before remaining models
+  of the failing provider, like 429/401/403/quota; those failures also trigger the
+  30-second provider soft de-prioritization.
+- Local config uses `balanced` for free pools, `max_in_flight: 4` for pooled free
+  providers and conservative guards (openrouter 50/day, heli 10/min + 100/day,
+  neuralgate 5/day, iri 5/day, requesty 20/min + 200/day, tokenrouter 5/min,
+  zveno 6/min).
+
+## [0.4.0] - 2026-12-28
+
+### Added
+
+- Structured logs: `attempt failed` events (`provider`, `model`, `status`, `class`,
+  `duration_ms`, `retry_after`, `reset_delay_sec`), `last_error_class` and
+  `last_upstream_status` on failed `request completed`, request/alias/provider/model
+  on stream warnings, JSON-only lifecycle logs.
+- Provider-wide `quota_exhausted` cooldown (until reset, max 7 days) and `key_invalid`
+  cooldown; reason taxonomy (`quota_exhausted`, `rate_limited`, `timeout`,
+  `capability`, `upstream_error`, `key_invalid`); `cooling_until` and
+  `provider_cooldowns` in `/stats`; stale reasons clear on expiry.
+- `server.stream_idle_timeout_sec` (default 90): aborts idle SSE streams after the
+  first chunk without retry; non-client stream breaks increment `stream_breaks` and two
+  breaks within 10 minutes cool the candidate.
+- `doctor`: checks `~/.config/opencode/opencode.jsonc` `providers.librewrap` base URL,
+  aliases and context/output limits, warns about models missing metadata, skips
+  `go run` temp binaries in staleness checks.
+- `watch_config`: 1s polling, ~500 ms stability debounce, no-op reload skip
+  (`config reload skipped`, `no_changes`) and changed top-level sections logging.
+- Optional provider `models_url` override for `doctor` catalog checks.
+- Local config integration: additional free providers (Groq, OrcaRouter, TokenRouter,
+  byNara, Zveno, Google AI, Kilo, Heli, NeuralGate, IRI, AetherComputee, Requesty),
+  catalog-only Cohere, and paid direct aliases DeepSeek/OpenAI; docs and
+  `opencode-config` output updated.
+
+### Fixed
+
+- Duplicate `request_id` key in structured log lines.
+- Extension of `/v1/models` limits via alias overrides or minimum positive model
+  metadata (with conservative metadata filled for providers that omit it).
+- Shutdown timeout no longer emits plain-text lines outside the JSON log.
+- Removed the redundant backup copy containing a literal provider key.
+
+## [0.3.0] - 2026-12-28
+
+### Added
+
+- First full release: local OpenAI-compatible proxy with `/healthz`, `/v1/models`,
+  `/v1/chat/completions`, `/stats`, `/admin/reload`, `/admin/shutdown`.
+- Transport-only request path: raw JSON pass-through, rewriting only `model` and
+  `stream_options.include_usage`; pools are zero-cost only; direct paid aliases
+  require `budget_guard_enforced: true`.
+- Strict YAML config with `${ENV}` references only (literal keys rejected),
+  injectable lookup for fresh-`.env` reload, `.env` loader (`Load`, `ReadMap`), and
+  explicit per-provider HTTP proxy routing (`proxy.url`, `proxy_url`, `direct`, env).
+- Persistent Budget Guard ledger with synchronous `Reserve`/`Commit`, daily/monthly
+  caps, currency check, atomic replace, and live `UpdateLimits`.
+- Sticky sessions (header → body session fields → fingerprint with compaction lineage
+  → client hash), round-robin/priority selection, pre-first-byte failover and
+  `failover_deadline_sec`.
+- Failure classification (401/403 provider skip, capability 4xx retry, quota detection
+  and reset parsing, long quota cooldown), provider reordering and soft
+  de-prioritization, multi-key rotation with per-key cooldown, `max_in_flight`.
+- Capability filter for tools/context, `unexpected_cost` detection, `bad_tool_json`
+  detector, SSE relay with first-token timeout, usage sniffing and delta fallback.
+- `X-Request-ID`, `X-Librewrap-Provider/Model/Attempts/Cost/TTFT-Ms` headers; `/stats`
+  with alias/provider counters, cooldowns, recent-requests ring, TTFT and key pool
+  summaries.
+- CLI: `probe [--tools] [--stream] [--json]`, `doctor [--json]`, `opencode-config`,
+  `stop`/`restart`, PID file, `watch_config` hot reload, `--dry-run`, `--stats`.
