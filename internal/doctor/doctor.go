@@ -7,8 +7,10 @@
 // names and presence.
 // REQ-DOCTOR-002: warnings cover models missing context_window/max_output_tokens,
 // max_retries caps, assumed_max_output_tokens below a paid model limit,
-// opencode.jsonc providers.librewrap baseURL/alias/limit mismatches, and stale
-// binary/config state; a binary built by `go run` is skipped for mtime checks.
+// opencode.jsonc providers.librewrap baseURL/alias/limit mismatches, legacy
+// budget_guard_enforced aliases without named budgets, billing_blocked provider
+// cooldowns, and stale binary/config state; a binary built by `go run` is skipped
+// for mtime checks.
 package doctor
 
 import (
@@ -71,14 +73,15 @@ type ProviderCheck struct {
 
 // ServerCheck describes the local gateway /healthz probe.
 type ServerCheck struct {
-	URL            string `json:"url"`
-	Reachable      bool   `json:"reachable"`
-	HTTPStatus     int    `json:"http_status,omitempty"`
-	Service        string `json:"service,omitempty"`
-	Version        string `json:"version,omitempty"`
-	StartedAt      string `json:"started_at,omitempty"`
-	ConfigLoadedAt string `json:"config_loaded_at,omitempty"`
-	Note           string `json:"note,omitempty"`
+	URL            string   `json:"url"`
+	Reachable      bool     `json:"reachable"`
+	HTTPStatus     int      `json:"http_status,omitempty"`
+	Service        string   `json:"service,omitempty"`
+	Version        string   `json:"version,omitempty"`
+	StartedAt      string   `json:"started_at,omitempty"`
+	ConfigLoadedAt string   `json:"config_loaded_at,omitempty"`
+	BillingBlocked []string `json:"billing_blocked,omitempty"`
+	Note           string   `json:"note,omitempty"`
 }
 
 // Report is the complete doctor output.
@@ -140,6 +143,9 @@ func Run(ctx context.Context, opts Options) Report {
 	rep.ConfigOK = true
 	rep.Providers = checkProviders(ctx, cfg)
 	rep.Server = checkServer(ctx, cfg)
+	for _, blocked := range rep.Server.BillingBlocked {
+		rep.Warnings = append(rep.Warnings, fmt.Sprintf("provider %s: key OK, chat blocked: billing_blocked; top up the account or check billing", blocked))
+	}
 	rep.Budget = checkBudget(cfg, &rep)
 	rep.Warnings = append(rep.Warnings, configWarnings(cfg)...)
 	if ocPath := resolveOpencodePath(opts.OpencodePath); ocPath != "" {
@@ -223,7 +229,9 @@ func checkProvider(ctx context.Context, cfg *config.Config, name string, prov *c
 	if keys := prov.EffectiveAPIKeys(); len(keys) > 0 {
 		key = keys[0]
 	}
-	req.Header.Set("Authorization", "Bearer "+key)
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
 	req.Header.Set("Accept", "application/json")
 	start := time.Now()
 	resp, err := client.Do(req)
@@ -349,12 +357,24 @@ func fetchConfigLoadedAt(ctx context.Context, client *http.Client, base string, 
 		return ""
 	}
 	var st struct {
-		ConfigLoadedAt string `json:"config_loaded_at"`
+		ConfigLoadedAt    string `json:"config_loaded_at"`
+		ProviderCooldowns map[string]struct {
+			Reason     string `json:"reason"`
+			LastStatus int    `json:"last_status"`
+		} `json:"provider_cooldowns"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&st); err != nil {
 		check.Note = "stats response is not JSON"
 		return ""
 	}
+	names := make([]string, 0)
+	for name, cd := range st.ProviderCooldowns {
+		if cd.Reason == "billing_blocked" {
+			names = append(names, fmt.Sprintf("%s (HTTP %d)", name, cd.LastStatus))
+		}
+	}
+	slices.Sort(names)
+	check.BillingBlocked = names
 	return st.ConfigLoadedAt
 }
 
@@ -372,7 +392,49 @@ func checkBudget(cfg *config.Config, rep *Report) *budget.Status {
 		return nil
 	}
 	st := guard.Status()
+	if warnAt := cfg.BudgetGuard.WarnRatio(); warnAt > 0 {
+		appendBudgetWarning(&rep.Warnings, "global", st, warnAt)
+		named := guard.NamedStatuses()
+		names := make([]string, 0, len(named))
+		for name := range named {
+			names = append(names, name)
+		}
+		slices.Sort(names)
+		for _, name := range names {
+			appendBudgetWarning(&rep.Warnings, name, named[name], warnAt)
+		}
+	}
 	return &st
+}
+
+func appendBudgetWarning(warnings *[]string, name string, st budget.Status, warnAt float64) {
+	ratio, remaining := -1.0, 0.0
+	limited := false
+	check := func(limit, spent float64) {
+		if limit <= 0 {
+			return
+		}
+		used := spent + st.Reserved
+		r := used / limit
+		if !limited || r > ratio {
+			ratio = r
+		}
+		rem := limit - used
+		if !limited || rem < remaining {
+			remaining = rem
+		}
+		limited = true
+	}
+	check(st.DailyLimit, st.SpentToday)
+	check(st.MonthlyLimit, st.SpentMonth)
+	if !limited || ratio < warnAt {
+		return
+	}
+	if remaining < 0 {
+		remaining = 0
+	}
+	*warnings = append(*warnings, fmt.Sprintf("budget warning: %s at %.1f%% of cap (%.2f %s remaining; warn_at=%.2f)",
+		name, ratio*100, remaining, st.Currency, warnAt))
 }
 
 func resolveOpencodePath(explicit string) string {
@@ -576,6 +638,13 @@ func configWarnings(cfg *config.Config) []string {
 		seen[key] = true
 		warnings = append(warnings, fmt.Sprintf("assumed_max_output_tokens=%d is below %s/%s max_output_tokens=%d; budget reservation may under-estimate unless clients send max_tokens",
 			assumed, alias.Provider, alias.Model, mdl.MaxOutputTokens))
+	}
+	for _, name := range cfg.AliasNames() {
+		alias := cfg.Aliases[name]
+		if alias == nil || !alias.BudgetGuardEnforced || alias.Budget != "" {
+			continue
+		}
+		warnings = append(warnings, fmt.Sprintf("alias %s: legacy budget_guard_enforced without a named budget uses in-memory reservations only; run librewrap migrate-budgets", name))
 	}
 	return warnings
 }

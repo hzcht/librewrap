@@ -240,7 +240,9 @@ func probeOne(ctx context.Context, client *http.Client, t target, opts Options) 
 	if keys := t.cfg.EffectiveAPIKeys(); len(keys) > 0 {
 		key = keys[0]
 	}
-	req.Header.Set("Authorization", "Bearer "+key)
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
 	start := time.Now()
 	resp, err := client.Do(req)
 	if err != nil {

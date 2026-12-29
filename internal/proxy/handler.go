@@ -178,6 +178,7 @@ func (s *Server) reserveBudget(st *serverState, w http.ResponseWriter, alias *co
 		if err != nil {
 			s.log.Error("budget reserve failed", "op", "chat", "request_id", requestID, "budget", alias.Budget, "err", err)
 		}
+		s.setBudgetWarningHeader(w, alias.Budget)
 		if !ok {
 			lim := st.cfg.BudgetGuard.OnLimitExceeded
 			msg := fmt.Sprintf("Budget %q: daily/monthly limit reached. Switch to a lower tier or wait for reset.", alias.Budget)
@@ -199,7 +200,9 @@ func (s *Server) reserveBudget(st *serverState, w http.ResponseWriter, alias *co
 	if est <= 0 {
 		return 0, "", true
 	}
-	if !s.guard.Reserve(est) {
+	allowed := s.guard.Reserve(est)
+	s.setBudgetWarningHeader(w, "")
+	if !allowed {
 		lim := st.cfg.BudgetGuard.OnLimitExceeded
 		writeAPIError(w, lim.HTTPStatus, lim.ErrorType, "payment_required", lim.Message)
 		return 0, "", false

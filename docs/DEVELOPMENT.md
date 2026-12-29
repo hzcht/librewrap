@@ -37,6 +37,8 @@ commit secret values; tests must use dummy `t.Setenv` values.
 | `cmd/librewrap/lifecycle.go` | PID file, health checks, `stop`/`restart`, detached spawn, fresh-`.env` loader, config watcher with debounce. |
 | `cmd/librewrap/opencodecfg.go` | Builds the `providers.librewrap` JSON snippet; never embeds a real key. |
 | `cmd/librewrap/opencode_init.go` | `init --opencode`: JSONC-preserving merge of `providers.librewrap` and default model, backup, atomic write. |
+| `cmd/librewrap/migrate_budgets.go` | `migrate-budgets`: comment-preserving YAML conversion of legacy `budget_guard_enforced` aliases to named budgets, backup, atomic write. |
+| `cmd/librewrap/route.go` | `route --file/--json`: read-only routing preview using `proxy.PreviewRoute`; `estimate --all-tiers` flags. |
 | `cmd/librewrap/proc_*.go` | Platform-specific detached-process attributes. |
 | `internal/jsonc` | Comment/trailing-comma stripping and offset-preserving JSONC parser for safe config edits. |
 | `internal/config` | Strict YAML (`KnownFields`), `${ENV}` expansion, defaults, validation, strategies, provider guards; contract in `doc.go`. |
@@ -50,6 +52,8 @@ commit secret values; tests must use dummy `t.Setenv` values.
 | `internal/proxy/classify.go` | Failure classification, quota markers/reset parsing, capability/context filtering, lineage hashes, alias limits. |
 | `internal/proxy/balance.go` | Scarcity-aware `balanced` ordering, UTC-day load counters, proactive provider quotas, passive rate hints, `/stats.provider_usage`. |
 | `internal/proxy/state.go` | Optional atomic state snapshot (`server.state_file`): load, dirty flush, shutdown flush. |
+| `internal/proxy/preview.go` | Read-only `PreviewRoute`: tier/candidate/capability/budget simulation without network or state mutation. |
+| `internal/proxy/budget_warning.go` | Budget soft-warning helper (`X-Librewrap-Budget-Warning`, used-rect ratio shared with metrics/doctor). |
 | `internal/proxy/stats.go` | In-memory counters, recent-requests ring, `/stats` response and access rule. |
 | `internal/proxy/tooljson.go` | Post-response `bad_tool_json` validation (non-stream and SSE delta accumulator). |
 | `internal/proxy/helpers.go` | Sticky fingerprints, token/cost estimates, usage extraction, candidate helpers. |
@@ -78,7 +82,12 @@ commit secret values; tests must use dummy `t.Setenv` values.
 - Failover only before the first meaningful SSE `data:` chunk and before any client
   write; bounded by `failover_deadline_sec`. Mid-stream errors pass through.
 - Config secrets are `${ENV}` references only; literal keys fail at load. Logs,
-  `/stats` and the state file never contain keys, bodies or prompt text.
+  `/stats` and the state file never contain keys, bodies or prompt text; loopback
+  providers may omit `api_key`, and non-retryable upstream error bodies are
+  redacted (credential patterns + current key) before relay.
+- Local tier is opt-in: loopback provider with optional `runtime:
+  ollama|lmstudio|llamacpp`, zero-cost models and an explicit direct alias; doctor
+  checks `/models`, probe checks tools/SSE, no automatic free-pool insertion.
 - A new behavior/config/API/CLI change updates `CHANGELOG.md` under `## Unreleased`.
 
 ## Changing code
@@ -172,6 +181,7 @@ go run ./cmd/librewrap --config config.yaml --env-file .env --dry-run
   uploaded as an artifact, lint, gosec, govulncheck, deadcode and gitleaks on push to
   `main` and pull requests.
 - Benchmarks: `go test ./internal/budget -run '^$' -bench . -benchmem`.
+- Fuzz seeds run in normal tests; extended fuzzing: `go test -fuzz=FuzzParseAndStrip ./internal/jsonc`, `go test -fuzz=FuzzQuotaParsing ./internal/proxy`, `go test -fuzz=FuzzNewWithLedgerBytes ./internal/budget`.
 - `cover.out`, `*.exe`, `data/` and logs are local artifacts; never commit them.
 
 ## Debugging
@@ -234,7 +244,10 @@ go run ./cmd/librewrap --config config.yaml --env-file .env --dry-run
   restores candidate/provider cooldowns, key-index cooldown expiries, load counters
   and quota windows only.
 - Legacy `budget_guard_enforced: true` aliases without a named budget use the
-  in-memory global reservation (not crash-durable); prefer named budgets for paid
-  tiers.
+  in-memory global reservation (not crash-durable); `doctor` warns and
+  `migrate-budgets` converts them to durable named budgets with a config backup.
+- Upstream billing 402 errors classify as `billing_blocked` (separate from
+  `key_invalid` and free-tier `quota_exhausted`); cooldown is capped by
+  `max_cooldown_sec` and shown in `/stats`, `/metrics` and `doctor`.
 - `doctor` checks `/models` reachability, not chat quota; use `probe` for chat.
 - `go test -race` is not available on this Windows host without gcc; use WSL or CI.

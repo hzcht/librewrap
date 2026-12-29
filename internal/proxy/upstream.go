@@ -235,8 +235,16 @@ func (s *Server) attemptCandidatesOpt(st *serverState, ctx context.Context, w ht
 			if quota {
 				sawQuota = true
 				s.noteProvider429(cand.provider)
-				if alias.Type == "pool" {
+				billing := isBillingError(out.body)
+				if alias.Type == "pool" && !billing {
 					s.stats.recordQuotaExhausted(cand.provider)
+				}
+				if billing {
+					if h := s.getHealth(); h != nil {
+						h.failBilling(cand, out.status, resetDelay)
+						s.markStateDirty()
+					}
+				} else if alias.Type == "pool" {
 					if h := s.getHealth(); h != nil {
 						h.failQuota(cand, out.status, resetDelay)
 						s.markStateDirty()
@@ -305,7 +313,8 @@ func (s *Server) attemptCandidatesOpt(st *serverState, ctx context.Context, w ht
 				res.lastUpstreamStatus = lastUpstreamStatus
 				return res
 			}
-			writeUpstreamError(w, out.status, out.body, out.contentType)
+			secrets := append([]string{key}, keys...)
+			writeUpstreamError(w, out.status, redactErrorBody(out.body, secrets...), out.contentType)
 			return attemptResult{
 				status: out.status, chosen: cand, attempts: attempts,
 				errorCode: "upstream_error", quota: sawQuota, route: route,
@@ -423,7 +432,7 @@ func writeExhaustedResult(w http.ResponseWriter, res attemptResult, aliasName st
 		}
 	}
 	if last.err != nil && last.status == 0 {
-		message += ": " + last.err.Error()
+		message += ": " + string(redactErrorBody([]byte(last.err.Error())))
 	}
 	writeAPIError(w, res.status, errType, res.errorCode, message)
 }

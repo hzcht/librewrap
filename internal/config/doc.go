@@ -9,7 +9,8 @@
 // or a named budget and fallback disabled. Ladders need >=2 pool/direct tiers,
 // reject explicit_only tiers, require hard_stop on the last tier's budget, and
 // only accept escalation reasons pool_exhausted/candidates_exhausted/capability_gap/
-// context_gap.
+// context_gap. budget_guard.warn_at (0..1, default 0.8, 0 disables) controls soft
+// budget warnings without changing admission.
 // REQ-CONF-003: provider currencies must equal budget_guard.currency (no FX).
 // REQ-CONF-004: pool_health defaults to enabled with base/max cooldowns and
 // validates that max_cooldown_sec >= base_cooldown_sec; eject_on_paid_usage

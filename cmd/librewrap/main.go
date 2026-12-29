@@ -35,22 +35,25 @@ const (
 var buildVersion = "0.8.0"
 
 type cliOptions struct {
-	command       string // "", "serve", "probe", "doctor", "opencode-config", "init", "stop", "restart", "estimate", "quotas", "savings"
-	configPath    string
-	envPath       string
-	pidFile       string
-	logFile       string
-	dryRun        bool
-	stats         bool
-	probeJSON     bool
-	probeTools    bool
-	probeStream   bool
-	doctorJSON    bool
-	force         bool
-	estimateFile  string
-	estimateAlias string
-	initOpencode  bool
-	opencodePath  string
+	command          string // "", "serve", "probe", "doctor", "opencode-config", "init", "migrate-budgets", "route", "stop", "restart", "estimate", "quotas", "savings"
+	configPath       string
+	envPath          string
+	pidFile          string
+	logFile          string
+	dryRun           bool
+	stats            bool
+	probeJSON        bool
+	probeTools       bool
+	probeStream      bool
+	doctorJSON       bool
+	force            bool
+	estimateFile     string
+	estimateAlias    string
+	estimateAllTiers bool
+	initOpencode     bool
+	opencodePath     string
+	routeFile        string
+	routeJSON        bool
 }
 
 func main() {
@@ -92,7 +95,7 @@ func runWithOutput(args []string, stdout, stderr io.Writer) error {
 	}
 	switch opts.command {
 	case "estimate":
-		return runEstimate(stdout, cfg, opts.estimateFile, opts.estimateAlias)
+		return runEstimateWithOptions(stdout, cfg, opts.estimateFile, opts.estimateAlias, opts.estimateAllTiers)
 	case "quotas":
 		return runQuotas(stdout, cfg)
 	case "savings":
@@ -108,6 +111,8 @@ func runWithOutput(args []string, stdout, stderr io.Writer) error {
 			return errors.New("init requires --opencode")
 		}
 		return runInitOpencode(stdout, cfg, opts.opencodePath, opts.dryRun)
+	case "migrate-budgets":
+		return runMigrateBudgets(stdout, cfg, opts.configPath, opts.dryRun)
 	}
 	guard, err := budget.New(budget.Options{
 		DayBoundary:  cfg.BudgetGuard.DayBoundary,
@@ -119,6 +124,9 @@ func runWithOutput(args []string, stdout, stderr io.Writer) error {
 	})
 	if err != nil {
 		return err
+	}
+	if opts.command == "route" {
+		return runRoute(stdout, cfg, guard, opts.routeFile, opts.routeJSON)
 	}
 	switch {
 	case opts.dryRun:
@@ -142,6 +150,10 @@ func parseFlags(args []string) (cliOptions, error) {
 			return parseOpencodeConfigFlags(args[1:])
 		case "init":
 			return parseInitFlags(args[1:])
+		case "migrate-budgets":
+			return parseMigrateBudgetsFlags(args[1:])
+		case "route":
+			return parseRouteFlags(args[1:])
 		case "stop":
 			return parseStopFlags(args[1:])
 		case "restart":
@@ -184,6 +196,7 @@ func parseEstimateFlags(args []string) (cliOptions, error) {
 	bindConfigFlags(fs, &opts)
 	fs.StringVar(&opts.estimateFile, "file", "", "request JSON file to estimate")
 	fs.StringVar(&opts.estimateAlias, "alias", "", "alias name (default: all aliases)")
+	fs.BoolVar(&opts.estimateAllTiers, "all-tiers", false, "show every alias and all ladder tiers (overrides --alias)")
 	if err := fs.Parse(args); err != nil {
 		return cliOptions{}, err
 	}
@@ -241,6 +254,29 @@ func parseInitFlags(args []string) (cliOptions, error) {
 	fs.BoolVar(&opts.initOpencode, "opencode", false, "merge providers.librewrap and default model into OpenCode config")
 	fs.StringVar(&opts.opencodePath, "opencode-path", "", "path to opencode.jsonc (default ~/.config/opencode/opencode.jsonc)")
 	fs.BoolVar(&opts.dryRun, "dry-run", false, "print merged OpenCode config without writing")
+	if err := fs.Parse(args); err != nil {
+		return cliOptions{}, err
+	}
+	return opts, nil
+}
+
+func parseRouteFlags(args []string) (cliOptions, error) {
+	fs := flag.NewFlagSet("librewrap route", flag.ContinueOnError)
+	opts := cliOptions{command: "route"}
+	bindConfigFlags(fs, &opts)
+	fs.StringVar(&opts.routeFile, "file", "", "request JSON file to preview")
+	fs.BoolVar(&opts.routeJSON, "json", false, "print routing preview as JSON")
+	if err := fs.Parse(args); err != nil {
+		return cliOptions{}, err
+	}
+	return opts, nil
+}
+
+func parseMigrateBudgetsFlags(args []string) (cliOptions, error) {
+	fs := flag.NewFlagSet("librewrap migrate-budgets", flag.ContinueOnError)
+	opts := cliOptions{command: "migrate-budgets"}
+	bindConfigFlags(fs, &opts)
+	fs.BoolVar(&opts.dryRun, "dry-run", false, "show planned budget migrations without writing config")
 	if err := fs.Parse(args); err != nil {
 		return cliOptions{}, err
 	}

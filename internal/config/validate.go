@@ -65,6 +65,9 @@ func (c *Config) validateBasics(add func(string, ...any)) {
 	if bg.DayBoundary != "local" && bg.DayBoundary != "utc" {
 		add("budget_guard.day_boundary must be \"local\" or \"utc\" (got %q)", bg.DayBoundary)
 	}
+	if bg.WarnAt != nil && (math.IsNaN(*bg.WarnAt) || *bg.WarnAt < 0 || *bg.WarnAt > 1) {
+		add("budget_guard.warn_at must be between 0 and 1 (0 disables warnings)")
+	}
 	for name, b := range bg.Budgets {
 		if b == nil {
 			add("budget_guard.budgets[%q]: empty definition", name)
@@ -157,8 +160,18 @@ func (c *Config) validateProvider(name string, p *Provider, add func(string, ...
 	if p.MaxRequestsPerDay < 0 {
 		add("provider %q: max_requests_per_day must be non-negative", name)
 	}
-	if len(p.EffectiveAPIKeys()) == 0 {
-		add("provider %q: api_key or api_keys must contain an environment reference", name)
+	if p.Runtime != "" {
+		switch p.Runtime {
+		case "ollama", "lmstudio", "llamacpp":
+			if !isLoopbackBaseURL(p.BaseURL) {
+				add("provider %q: local runtime %q requires a loopback base_url", name, p.Runtime)
+			}
+		default:
+			add("provider %q: runtime must be \"ollama\", \"lmstudio\" or \"llamacpp\" (got %q)", name, p.Runtime)
+		}
+	}
+	if len(p.EffectiveAPIKeys()) == 0 && !isLoopbackBaseURL(p.BaseURL) {
+		add("provider %q: api_key or api_keys must contain an environment reference (loopback local providers may omit it)", name)
 	}
 	if err := checkProxyRoute(p.ProxyURL); err != nil {
 		add("provider %q: proxy_url: %v", name, err)
@@ -195,6 +208,19 @@ func (c *Config) validateProvider(name string, p *Provider, add func(string, ...
 			}
 		}
 	}
+}
+
+func isLoopbackBaseURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	host := u.Hostname()
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func (c *Config) validateAliases(add func(string, ...any)) {

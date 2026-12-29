@@ -19,6 +19,30 @@ versions track `buildVersion` in `cmd/librewrap/main.go`.
   while preserving comments/unrelated keys, creates a timestamped backup on change,
   is idempotent, and never embeds config secrets. Adds offset-preserving
   `internal/jsonc` parser shared with `doctor` comment stripping.
+- Billing-block classification: upstream 402 `insufficient_credits`/balance errors
+  now open provider/candidate cooldown reason `billing_blocked` (distinct from
+  `key_invalid` and free-tier `quota_exhausted`), surfaced in `/stats`, `/metrics`
+  and `doctor` warnings.
+- `librewrap migrate-budgets [--dry-run]`: converts legacy aliases using
+  `budget_guard_enforced` without a named budget into durable named budgets while
+  preserving YAML comments/formatting, with timestamped backup and atomic write;
+  `doctor` warns about unmigrated legacy aliases.
+- `librewrap route --file request.json [--json]` and `estimate --all-tiers`:
+  read-only routing preview (sticky source, ladder tiers, live candidates,
+  capability/context gaps, budget reserve check) without upstream calls or state
+  mutation.
+- Budget soft-landing: `budget_guard.warn_at` (default 0.8, 0 disables) adds
+  `X-Librewrap-Budget-Warning`, `*_used_ratio`/`*_warning` gauges in `/metrics`,
+  `doctor` warnings and `WARN` in `quotas`; advisory only (never denies requests).
+- Fuzz targets for JSONC parse/strip, quota/reset parsers and ledger loading
+  (seed corpus runs in regular `go test`).
+- Local tier support: loopback providers (`127.0.0.1`/`::1`/`localhost`) may omit
+  `api_key`; optional `runtime: ollama|lmstudio|llamacpp` (requires loopback
+  `base_url`); probe/doctor omit empty Authorization headers; docs/config example
+  show an explicit `librewrap/local` direct alias.
+- Upstream non-retryable error bodies are redacted (Authorization/Bearer/sk-,
+  api_key/secret fields and current provider key) before relay; success bodies are
+  never rewritten.
 
 ### Changed
 

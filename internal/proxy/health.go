@@ -20,6 +20,7 @@ const (
 	capabilityReason          = "capability"
 	upstreamErrorReason       = "upstream_error"
 	keyInvalidReason          = "key_invalid"
+	billingBlockedReason      = "billing_blocked"
 )
 
 type healthEntry struct {
@@ -253,6 +254,39 @@ func (h *candidateHealth) failQuota(c candidate, status int, resetDelay time.Dur
 	pe.failures++
 	pe.lastStatus = status
 	pe.reason = quotaExhaustedReason
+	pe.until = until
+	h.providerCooldown[c.provider] = pe
+}
+
+// failBilling opens a provider/candidate cooldown after an upstream billing
+// error (402 insufficient credits/balance). The key is valid; the account needs
+// attention, so retry after the normal cooldown ceiling rather than quota reset.
+func (h *candidateHealth) failBilling(c candidate, status int, resetDelay time.Duration) {
+	now := h.now()
+	delay := resetDelay
+	if delay <= 0 {
+		delay = h.max
+	}
+	if delay > h.max {
+		delay = h.max
+	}
+	until := now.Add(delay)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	key := healthKey(c)
+	e := h.entries[key]
+	e.provider = c.provider
+	e.model = c.model
+	e.failures++
+	e.lastStatus = status
+	e.reason = billingBlockedReason
+	e.until = until
+	h.entries[key] = e
+	pe := h.providerCooldown[c.provider]
+	pe.provider = c.provider
+	pe.failures++
+	pe.lastStatus = status
+	pe.reason = billingBlockedReason
 	pe.until = until
 	h.providerCooldown[c.provider] = pe
 }

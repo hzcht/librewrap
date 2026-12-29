@@ -28,10 +28,19 @@ var quotaTokens = []string{
 	"quota_exhausted", "free_quota_exhausted",
 	"free-models-per-day", "free allowance", "daily limit", "monthly limit",
 	"out of credits", "no credits", "credits exhausted", "credit insufficient", "credits insufficient",
+	"insufficient_credits", "insufficient credits", "insufficient credit",
 	"insufficient balance", "insufficient_balance", "not enough balance", "balance is insufficient",
 	"balance too low", "low balance", "add credits", "add usage credits", "add a card",
 	"no_api_budget", "billing_no_api_budget", "payment required", "subscription required",
 	"free tier limit", "usage limit reached", "limit reached", "rate limit exceeded",
+}
+
+var billingTokens = []string{
+	"insufficient_credits", "insufficient credits", "insufficient_credit",
+	"insufficient balance", "insufficient_balance", "not enough balance", "balance is insufficient",
+	"balance too low", "low balance", "out of credits", "no credits", "credits exhausted",
+	"credit insufficient", "credits insufficient", "add credits", "add usage credits",
+	"billing account", "billing_error", "billing issue", "payment required", "payment_required",
 }
 
 var (
@@ -57,6 +66,18 @@ func isModelCapabilityError(body []byte) bool {
 func isQuotaError(body []byte) bool {
 	lower := strings.ToLower(string(body))
 	for _, token := range quotaTokens {
+		if strings.Contains(lower, token) {
+			return true
+		}
+	}
+	return false
+}
+
+// isBillingError distinguishes an account/billing block (402 insufficient
+// credits/balance) from a free-tier quota exhaustion or an invalid API key.
+func isBillingError(body []byte) bool {
+	lower := strings.ToLower(string(body))
+	for _, token := range billingTokens {
 		if strings.Contains(lower, token) {
 			return true
 		}
@@ -188,6 +209,8 @@ const failureClassCanceled = "canceled"
 // taxonomy. quota is set when classifyFailure detected a quota error.
 func failureClassForStatus(status int, quota bool, body []byte) string {
 	switch {
+	case quota && isBillingError(body):
+		return billingBlockedReason
 	case quota:
 		return quotaExhaustedReason
 	case status == http.StatusTooManyRequests:

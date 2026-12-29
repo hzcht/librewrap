@@ -95,7 +95,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		p.sample("librewrap_provider_quota_day_resets_in_seconds", labelSet("provider", name), float64(usage[name].DayResetsInSec))
 	}
 
-	writeBudgetMetrics(&p, s.guard.Status(), s.guard.NamedStatuses())
+	writeBudgetMetrics(&p, s.guard.Status(), s.guard.NamedStatuses(), st.cfg.BudgetGuard.WarnRatio())
 
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
@@ -140,7 +140,16 @@ func writeCounterMetrics(p *promWriter, prefix, labelName string, m map[string]c
 	}
 }
 
-func writeBudgetMetrics(p *promWriter, global budget.Status, named map[string]budget.Status) {
+func writeBudgetMetrics(p *promWriter, global budget.Status, named map[string]budget.Status, warnAt float64) {
+	usedRatio, _, limited := budgetStatusUsage(global)
+	warning := 0.0
+	if limited && warnAt > 0 && usedRatio >= warnAt {
+		warning = 1
+	}
+	p.header("librewrap_budget_used_ratio", "Tightest global budget used fraction (spend+reserved over caps).", "gauge")
+	p.sample("librewrap_budget_used_ratio", labelSet("currency", global.Currency), usedRatio)
+	p.header("librewrap_budget_warning", "Global budget at or above warn_at (1 = warning, 0 = ok).", "gauge")
+	p.sample("librewrap_budget_warning", labelSet("currency", global.Currency), warning)
 	p.header("librewrap_budget_spent_today", "Budget spend today in ledger currency.", "gauge")
 	p.sample("librewrap_budget_spent_today", labelSet("currency", global.Currency), global.SpentToday)
 	p.header("librewrap_budget_spent_month", "Budget spend this month in ledger currency.", "gauge")
@@ -152,6 +161,25 @@ func writeBudgetMetrics(p *promWriter, global budget.Status, named map[string]bu
 	p.header("librewrap_budget_monthly_limit", "Global monthly budget limit (0 means unlimited).", "gauge")
 	p.sample("librewrap_budget_monthly_limit", labelSet("currency", global.Currency), global.MonthlyLimit)
 
+	p.header("librewrap_named_budget_used_ratio", "Tightest named budget used fraction (spend+reserved over caps).", "gauge")
+	for _, name := range sortedMapKeys(named) {
+		st := named[name]
+		ratio, _, ok := budgetStatusUsage(st)
+		if !ok {
+			ratio = 0
+		}
+		p.sample("librewrap_named_budget_used_ratio", labelSet("budget", name, "currency", st.Currency), ratio)
+	}
+	p.header("librewrap_named_budget_warning", "Named budget at or above warn_at (1 = warning, 0 = ok).", "gauge")
+	for _, name := range sortedMapKeys(named) {
+		st := named[name]
+		ratio, _, limited := budgetStatusUsage(st)
+		warn := 0.0
+		if limited && warnAt > 0 && ratio >= warnAt {
+			warn = 1
+		}
+		p.sample("librewrap_named_budget_warning", labelSet("budget", name, "currency", st.Currency), warn)
+	}
 	p.header("librewrap_named_budget_spent_today", "Named budget spend today in ledger currency.", "gauge")
 	for _, name := range sortedMapKeys(named) {
 		st := named[name]

@@ -23,6 +23,7 @@ go.work.sum
 # Secrets — never commit live API keys
 tokens.txt
 config.yaml
+config.yaml.bak-*
 .env
 .env.*
 !.env.example

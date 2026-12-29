@@ -43,7 +43,7 @@ cmd/librewrap  ──►  internal/proxy  ──►  internal/config
 
 | Package | Responsibility |
 |---|---|
-| `cmd/librewrap` | Flags (`--config`, `--env-file`, `--pid-file`, `--dry-run`, `--stats`), subcommands `serve`, `probe`, `doctor`, `opencode-config`, `init --opencode`, `estimate`, `quotas`, `savings`, `stop`, `restart`; PID file, config watcher, reload loader, state flush hook, serve lifecycle. |
+| `cmd/librewrap` | Flags (`--config`, `--env-file`, `--pid-file`, `--dry-run`, `--stats`), subcommands `serve`, `probe`, `doctor`, `opencode-config`, `init --opencode`, `migrate-budgets`, `route`, `estimate`, `quotas`, `savings`, `stop`, `restart`; PID file, config watcher, reload loader, state flush hook, serve lifecycle. |
 | `internal/config` | Strict YAML, `${ENV}` expansion (with injectable lookup), defaults, validation (proxy routes, capabilities, `api_keys`, provider quotas, strategies, named budgets, ladders, `param_dialect`, reload-safe lookup), alias listing. |
 | `internal/netx` | Upstream HTTP transports with explicit proxy routing (`proxy.url`, per-provider `proxy_url`). |
 | `internal/budget` | Ledger v2 Reserve/Commit guard: legacy global caps plus named budgets (`budget_guard.budgets`), durable `pending` reservations with fsync + atomic rename and startup reconciliation; live `UpdateLimits`/`SetBudgets`/`SetDayBoundary`. |
@@ -258,7 +258,12 @@ included.
   is skipped until the reported reset (capped at 7 days); single-key 401/403 cools the
   provider as `key_invalid`. Both are exposed in `/stats.provider_cooldowns`.
 - `X-Librewrap-Cost` is an upper-bound estimate in `budget_guard.currency`; final cost is
-  in logs and the ledger.
+  in logs and the ledger. `X-Librewrap-Budget-Warning` is advisory (spend+reserved >=
+  `warn_at`) and never changes admission; `/metrics` exposes `*_used_ratio` and
+  `*_warning` gauges, `doctor` and `quotas` show the same threshold.
+- `route --file` / `PreviewRoute` is read-only: it reuses candidate selection,
+  capability filtering and budget math without upstream calls, ledger writes, RR
+  advancement or sticky mutation; `estimate --all-tiers` prints all aliases/tiers.
 - `librewrap probe` and `librewrap doctor` run outside the request path and never call paid
   chat completions or change config, ledger or routing state.
 - `/stats` and `/metrics` are read-only; counters and recent requests live in memory
@@ -274,6 +279,11 @@ included.
   same route applies to `librewrap probe` and `librewrap doctor` (labels only in output).
 - Secrets appear only as `${ENV}` references (including every `api_keys` element);
   literal keys fail at config load. Key values/hashes are never logged or exposed.
+  Loopback providers may omit `api_key`; non-retryable upstream error bodies are
+  scrubbed of credential patterns/current key before relay (success bodies untouched).
+- Optional local tier: a loopback OpenAI-compatible provider with `runtime:
+  ollama|lmstudio|llamacpp` (runtime requires loopback base_url) and an explicit
+  direct alias; tools/SSE are verified by probe, no automatic free-pool insertion.
   `tokens.txt`, `.env`, `config.yaml` and `data/` are gitignored.
 
 ## Failure semantics
@@ -284,6 +294,7 @@ included.
 | Retryable status or capability 400/404/413/422 | Next candidate (other providers first on 429/5xx/transport/401/403/quota); candidate cooldown on 429/5xx/capability/quota; none left → 429 when a 429/quota was seen, else 502. |
 | Provider over proactive minute/day limit | Provider skipped before upstream; `/stats.provider_usage` shows usage/reset; all blocked → 429 `free_pool_exhausted` with `Retry-After`, `attempts=0`. |
 | Provider quota exhausted | Provider-wide `quota_exhausted` cooldown until reset (≤7d), all models of that provider skipped across requests, other providers tried first. |
+| Upstream 402 billing error (`insufficient_credits`/balance) | Provider/candidate `billing_blocked` cooldown capped by `max_cooldown_sec` (key is valid; account needs billing attention); visible in `/stats`, `/metrics` and `doctor`. |
 | 401/403, multi-key provider | Key index cooled; retry with another healthy key of same provider, else skip provider for this request. |
 | 401/403, single-key provider | Provider-wide `key_invalid` cooldown (capped by `max_cooldown_sec`); remaining provider candidates skipped. |
 | Network/timeout/first-chunk failure before write | Next candidate within failover deadline (other providers first, same provider last resort); candidate enters cooldown (`timeout`/`upstream_error`); deadline expiry → 502/429 exhaustion. |
@@ -312,8 +323,11 @@ included.
   routing, persistent state round-trips (including key-index cooldown expiries),
   Prometheus `/metrics` output/access, config validation, env-file map/fresh reload,
   probe modes, doctor opencode and default-model-bypass checks, opencode-config,
-  `init --opencode` JSONC merge/backup/idempotency/dry-run, estimate/quotas/savings
-  CLI, PID/stop/restart helper process flows and watcher
+  `init --opencode` JSONC merge/backup/idempotency/dry-run, `migrate-budgets`
+  comment-preserving migration/backup, `billing_blocked` classification/cooldowns,
+  `route --file` preview, budget soft-warning header/gauges, fuzz seeds for JSONC/
+  quota parsers/ledger, local keyless loopback provider, error-body redaction,
+  estimate/quotas/savings CLI, PID/stop/restart helper process flows and watcher
   reload. GitHub Actions (`ci.yml`) runs gofumpt, build/vet, tests with `-race` on
   Ubuntu, coverage artifact upload, lint, gosec, govulncheck, deadcode and gitleaks
   on every push/PR.

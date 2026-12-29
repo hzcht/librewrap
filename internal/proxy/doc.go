@@ -22,10 +22,12 @@
 // pre-first-byte failures with reason classes (rate_limited, timeout,
 // capability, upstream_error); provider quota exhaustion opens a provider-wide
 // cooldown until reset (capped at 7 days), skipping every model of that provider,
-// and single-key 401/403 opens a provider-wide key_invalid cooldown. Expired
-// cooldowns clear their stale reason.
+// single-key 401/403 opens a provider-wide key_invalid cooldown, and upstream 402
+// billing errors (insufficient_credits/balance) open a billing_blocked cooldown
+// capped by max_cooldown_sec. Expired cooldowns clear their stale reason.
 // REQ-PROXY-006: chat responses carry X-Request-ID and X-Librewrap-* headers
-// (TTFT, tier, escalation reason, next reset, budget remaining), every early exit
+// (TTFT, tier, escalation reason, next reset, budget remaining, budget warning at
+// warn_at), every early exit
 // is logged and recorded, every failed
 // attempt emits a structured attempt failed event, and request logs carry a
 // single request_id plus last_error_class/last_upstream_status on failure.

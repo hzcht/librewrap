@@ -82,6 +82,8 @@ budget_guard:
   # Conservative output-token assumption when the request has no max_tokens.
   # Keep it at or above the largest paid model max_output_tokens.
   assumed_max_output_tokens: 16384
+  # Budget soft warning threshold (0..1); 0 disables X-Librewrap-Budget-Warning/gauge.
+  warn_at: 0.8
   on_limit_exceeded:
     http_status: 402
     error_type: "budget_exceeded"
@@ -237,6 +239,20 @@ providers:
         cost_per_1m_output: 138.0
         context_window: 1000000
         max_output_tokens: 8192
+
+  # Optional local tier (Ollama / LM Studio / llama.cpp, OpenAI-compatible).
+  # Loopback providers may omit api_key; runtime must be ollama|lmstudio|llamacpp.
+  # ollama:
+  #   base_url: "http://127.0.0.1:11434/v1"
+  #   runtime: "ollama"
+  #   models:
+  #     qwen2.5-coder:7b:
+  #       upstream_name: "qwen2.5-coder:7b"
+  #       cost_per_1m_input: 0.0
+  #       cost_per_1m_output: 0.0
+  #       context_window: 32768
+  #       max_output_tokens: 8192
+  #       supports_tools: true
 
 aliases:
   # Main free pool: explicit tools-capable models with >=128k context. Sticky per

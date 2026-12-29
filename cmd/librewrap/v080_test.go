@@ -73,7 +73,7 @@ func TestV080EstimateCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if err := runEstimate(&out, cfg, file, "librewrap/auto"); err != nil {
+	if err := runEstimateWithOptions(&out, cfg, file, "librewrap/auto", false); err != nil {
 		t.Fatalf("runEstimate: %v", err)
 	}
 	got := out.String()
@@ -88,7 +88,7 @@ func TestV080EstimateCommand(t *testing.T) {
 		}
 	}
 	out.Reset()
-	if err := runEstimate(&out, cfg, file, "librewrap/free"); err != nil {
+	if err := runEstimateWithOptions(&out, cfg, file, "librewrap/free", false); err != nil {
 		t.Fatalf("estimate alias: %v", err)
 	}
 	if !strings.Contains(out.String(), "free/m max_output=") || !strings.Contains(out.String(), "cost=0.0000") {
@@ -99,20 +99,20 @@ func TestV080EstimateCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	out.Reset()
-	if err := runEstimate(&out, cfg, bomFile, "librewrap/auto"); err != nil || !strings.Contains(out.String(), "paid/flash") {
+	if err := runEstimateWithOptions(&out, cfg, bomFile, "librewrap/auto", false); err != nil || !strings.Contains(out.String(), "paid/flash") {
 		t.Fatalf("BOM request file failed: err=%v out=%s", err, out.String())
 	}
-	if err := runEstimate(&out, cfg, "", ""); err == nil {
+	if err := runEstimateWithOptions(&out, cfg, "", "", false); err == nil {
 		t.Fatal("missing --file must fail")
 	}
-	if err := runEstimate(&out, cfg, file, "missing"); err == nil {
+	if err := runEstimateWithOptions(&out, cfg, file, "missing", false); err == nil {
 		t.Fatal("unknown alias must fail")
 	}
 	bad := filepath.Join(dir, "bad.json")
 	if err := os.WriteFile(bad, []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := runEstimate(&out, cfg, bad, ""); err == nil {
+	if err := runEstimateWithOptions(&out, cfg, bad, "", false); err == nil {
 		t.Fatal("invalid JSON must fail")
 	}
 }

@@ -79,12 +79,17 @@ func runQuotas(w io.Writer, cfg *config.Config) error {
 			bnames = append(bnames, name)
 		}
 		sort.Strings(bnames)
+		warnAt := cfg.BudgetGuard.WarnRatio()
 		for _, name := range bnames {
 			row, _ := named[name].(map[string]any)
-			_, _ = fmt.Fprintf(w, "budget %-10s today=%.2f/%.2f month=%.2f/%.2f reserved=%.2f %s\n",
+			suffix := ""
+			if warnAt > 0 && budgetMapUsedRatio(row) >= warnAt {
+				suffix = " WARN"
+			}
+			_, _ = fmt.Fprintf(w, "budget %-10s today=%.2f/%.2f month=%.2f/%.2f reserved=%.2f %s%s\n",
 				name, floatVal(row["spent_today"]), floatVal(row["daily_limit"]),
 				floatVal(row["spent_month"]), floatVal(row["monthly_limit"]),
-				floatVal(row["reserved"]), fmt.Sprint(row["currency"]))
+				floatVal(row["reserved"]), fmt.Sprint(row["currency"]), suffix)
 		}
 		return nil
 	}
@@ -102,6 +107,22 @@ func floatVal(v any) float64 {
 		return f
 	}
 	return 0
+}
+
+func budgetMapUsedRatio(row map[string]any) float64 {
+	reserved := floatVal(row["reserved"])
+	ratio := 0.0
+	if daily := floatVal(row["daily_limit"]); daily > 0 {
+		if r := (floatVal(row["spent_today"]) + reserved) / daily; r > ratio {
+			ratio = r
+		}
+	}
+	if monthly := floatVal(row["monthly_limit"]); monthly > 0 {
+		if r := (floatVal(row["spent_month"]) + reserved) / monthly; r > ratio {
+			ratio = r
+		}
+	}
+	return ratio
 }
 
 func intVal(v any) int {
@@ -155,7 +176,7 @@ func runSavings(w io.Writer, cfg *config.Config) error {
 	return nil
 }
 
-func runEstimate(w io.Writer, cfg *config.Config, file, aliasName string) error {
+func runEstimateWithOptions(w io.Writer, cfg *config.Config, file, aliasName string, allTiers bool) error {
 	var body []byte
 	var err error
 	if file == "" {
@@ -179,7 +200,7 @@ func runEstimate(w io.Writer, cfg *config.Config, file, aliasName string) error 
 		}
 	}
 	names := cfg.AliasNames()
-	if aliasName != "" {
+	if aliasName != "" && !allTiers {
 		names = []string{aliasName}
 	}
 	for _, name := range names {

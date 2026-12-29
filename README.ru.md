@@ -87,8 +87,10 @@ go run ./cmd/librewrap --config config.yaml --env-file .env
 | `librewrap doctor [--json]` | Проверка конфигурации, провайдеров, бюджета, OpenCode и обхода через модель по умолчанию |
 | `librewrap opencode-config` | Вывод блока `providers.librewrap` для `opencode.jsonc` |
 | `librewrap init --opencode [--opencode-path path] [--dry-run]` | Объединить `providers.librewrap` и модель по умолчанию с `opencode.jsonc` (комментарии сохраняются, создаётся бэкап) |
-| `librewrap estimate --file request.json [--alias librewrap/auto]` | Оценка стоимости по алиасу/тиру без вызова провайдера |
-| `librewrap quotas` | Окна квот провайдеров, cooldown и именованные бюджеты из `/stats` |
+| `librewrap migrate-budgets [--dry-run]` | Перевести legacy-алиасы с `budget_guard_enforced` без named budget на durable named budgets; создаёт бэкап конфига |
+| `librewrap estimate --file request.json [--alias librewrap/auto] [--all-tiers]` | Оценка стоимости по алиасу/тиру без вызова провайдера; `--all-tiers` показывает все алиасы и тиры лестниц |
+| `librewrap route --file request.json [--json]` | Read-only предпросмотр маршрута: sticky-источник, тиры, живые кандидаты, capability-gap и проверка бюджета без вызова upstream |
+| `librewrap quotas` | Окна квот провайдеров, cooldown и именованные бюджеты из `/stats` (помечает бюджеты на `warn_at` как `WARN`) |
 | `librewrap savings` | Оценка экономии по токенам, обслуженным бесплатно |
 | `librewrap stop` / `restart` | Корректная остановка или перезапуск через PID-файл |
 
@@ -105,6 +107,42 @@ librewrap, на алиас librewrap (предпочитая `librewrap/auto`), 
 провайдеров. Не используйте один и тот же статический `X-Session-ID` для всех
 сессий: привязка берётся из `sticky.header`, полей запроса или отпечатка диалога.
 
+## Локальный тир (опционально)
+
+Loopback-рантайм с OpenAI-совместимым API — это zero-cost локальный тир.
+Подключается явно как провайдер и direct-алиас (`librewrap/local`), затем
+используется напрямую или как тир лестницы. Для loopback-провайдеров
+(`127.0.0.1`, `::1`, `localhost`) `api_key` можно не задавать; `runtime`
+принимает `ollama`, `lmstudio` или `llamacpp` и требует loopback `base_url`.
+
+```yaml
+providers:
+  ollama:
+    base_url: "http://127.0.0.1:11434/v1"
+    runtime: "ollama"
+    models:
+      qwen2.5-coder:7b:
+        upstream_name: "qwen2.5-coder:7b"
+        cost_per_1m_input: 0.0
+        cost_per_1m_output: 0.0
+        context_window: 32768
+        max_output_tokens: 8192
+        supports_tools: true
+aliases:
+  librewrap/local:
+    type: "direct"
+    provider: "ollama"
+    model: "qwen2.5-coder:7b"
+    budget_guard_enforced: false
+    fallback_policy:
+      enabled: false
+```
+
+Для LM Studio: `base_url: "http://127.0.0.1:1234/v1"`, `runtime: "lmstudio"`.
+`doctor` проверяет `/models` рантайма, `probe` — tools/SSE на локальной модели.
+Tool calling и лимиты контекста зависят от скачанной модели. В бесплатный пул
+локальный алиас автоматически не добавляется.
+
 ## Поведение
 
 - **Только транспорт.** Переписываются `model` и `stream_options.include_usage`,
@@ -118,6 +156,10 @@ librewrap, на алиас librewrap (предпочитая `librewrap/auto`), 
   ошибка записи ledger запрещает вызов. Незавершённые резервы после краша
   реконсилируются при старте (`first_byte` коммитит оценку, иначе резерв
   освобождается). `/stats.named_budgets` показывает расход и резервы.
+  `budget_guard.warn_at` (по умолчанию 0.8; 0 отключает) добавляет
+  `X-Librewrap-Budget-Warning`, gauge в `/metrics`, предупреждения `doctor` и
+  метку `WARN` в `quotas`, когда траты+резерв достигают порога; мягкое
+  предупреждение запросы не блокирует.
 - **Платные тиры только явно.** Бесплатные пулы не принимают платные модели,
   если алиас не привязан к именованному бюджету; платным direct-алиасам нужен
   `budget_guard_enforced` или именованный бюджет. `premium` помечен `explicit_only`
@@ -155,6 +197,10 @@ librewrap, на алиас librewrap (предпочитая `librewrap/auto`), 
 | `GET /metrics` | Метрики Prometheus: счётчики, cooldown, пулы ключей, бюджеты и квоты провайдеров; доступ как у `/stats` (loopback или bearer) |
 | `POST /admin/reload` / `POST /admin/shutdown` | Горячая перезагрузка или корректная остановка; loopback или bearer |
 
+Не-ретраимые тела ошибок upstream очищаются от похожих на секреты значений
+(`Authorization: Bearer ...`, `sk-...`, JSON-поля `api_key`/`secret` и текущий
+ключ провайдера) перед передачей клиенту; успешные ответы не изменяются.
+
 Ошибки возвращаются в формате ошибок OpenAI API
 (`{"error": {"message": "...", "type": "...", "code": "..."}}`): 400
 `invalid_json`/`invalid_body`/`context_length_exceeded`/`no_tools_capable_model`,
@@ -164,7 +210,8 @@ librewrap, на алиас librewrap (предпочитая `librewrap/auto`), 
 `X-Librewrap-Provider`, `X-Librewrap-Model`, `X-Librewrap-Attempts`,
 `X-Librewrap-Cost`, `X-Librewrap-TTFT-Ms`, `X-Librewrap-Tier`,
 `X-Librewrap-Escalated`/`X-Librewrap-Escalation-Reason`,
-`X-Librewrap-Next-Reset` и `X-Librewrap-Budget-Remaining` (платные тиры).
+`X-Librewrap-Next-Reset`, `X-Librewrap-Budget-Remaining` (платные тиры) и
+`X-Librewrap-Budget-Warning` (на/выше `warn_at`).
 
 ## Честные ограничения
 
@@ -175,8 +222,11 @@ librewrap, на алиас librewrap (предпочитая `librewrap/auto`), 
 - Sticky-пины живут в памяти и сбрасываются при рестарте; cooldown отдельных
   ключей сохраняется только при заданном `server.state_file`.
 - Старые алиасы с `budget_guard_enforced: true` без именованного бюджета держат
-  резерв в памяти (не переживает краш); для платных тиров используйте именованные
-  бюджеты.
+  резерв в памяти (не переживает краш); `doctor` предупреждает о них, а
+  `librewrap migrate-budgets` переводит их на named budgets с бэкапом конфига.
+- Upstream-ошибка 402 по биллингу (`insufficient_credits`/`insufficient balance`)
+  открывает provider-wide cooldown `billing_blocked` (виден в `/stats`, `/metrics`
+  и `doctor`); пополните баланс и дождитесь окончания cooldown.
 - Одна валюта на ledger: валюта провайдеров должна совпадать с
   `budget_guard.currency` (конвертации FX пока нет).
 - Только диалект OpenAI; без кэша ответов, семантического кэша и декомпозиции.

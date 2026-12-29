@@ -86,8 +86,10 @@ go run ./cmd/librewrap --config config.yaml --env-file .env
 | `librewrap doctor [--json]` | Read-only checks: config, providers, budget, OpenCode, default-model bypass |
 | `librewrap opencode-config` | Print the `providers.librewrap` block for `opencode.jsonc` |
 | `librewrap init --opencode [--opencode-path path] [--dry-run]` | Merge `providers.librewrap` and a librewrap default model into `opencode.jsonc` (preserves comments, creates backup) |
-| `librewrap estimate --file request.json [--alias librewrap/auto]` | Estimate cost per alias/tier without calling upstream |
-| `librewrap quotas` | Show provider quota windows, cooldowns and named budgets from `/stats` |
+| `librewrap migrate-budgets [--dry-run]` | Convert legacy `budget_guard_enforced` aliases (without named budgets) to durable named budgets; creates config backup |
+| `librewrap estimate --file request.json [--alias librewrap/auto] [--all-tiers]` | Estimate cost per alias/tier without calling upstream; `--all-tiers` shows every alias and ladder tier |
+| `librewrap route --file request.json [--json]` | Read-only routing preview: sticky source, tiers, live candidates, capability gaps and budget check without upstream calls |
+| `librewrap quotas` | Show provider quota windows, cooldowns and named budgets from `/stats` (marks budgets at `warn_at` with `WARN`) |
 | `librewrap savings` | Estimate saved money from free-tier tokens |
 | `librewrap stop` / `restart` | Graceful stop or detached restart via PID file |
 
@@ -103,6 +105,42 @@ Budget Guard. Restart OpenCode after config changes; running processes cache the
 old provider list. Do not reuse one static `X-Session-ID` value across sessions:
 pinning uses `sticky.header`, body fields or a conversation fingerprint.
 
+## Local tier (optional)
+
+A loopback OpenAI-compatible runtime is a zero-cost local tier. It is opt-in:
+wire it as a provider and an explicit direct alias (`librewrap/local`), then use
+it directly or as a tier in a ladder. Loopback providers (`127.0.0.1`, `::1`,
+`localhost`) may omit `api_key`; `runtime` accepts `ollama`, `lmstudio` or
+`llamacpp` and requires a loopback `base_url`.
+
+```yaml
+providers:
+  ollama:
+    base_url: "http://127.0.0.1:11434/v1"
+    runtime: "ollama"
+    models:
+      qwen2.5-coder:7b:
+        upstream_name: "qwen2.5-coder:7b"
+        cost_per_1m_input: 0.0
+        cost_per_1m_output: 0.0
+        context_window: 32768
+        max_output_tokens: 8192
+        supports_tools: true
+aliases:
+  librewrap/local:
+    type: "direct"
+    provider: "ollama"
+    model: "qwen2.5-coder:7b"
+    budget_guard_enforced: false
+    fallback_policy:
+      enabled: false
+```
+
+For LM Studio use `base_url: "http://127.0.0.1:1234/v1"` and `runtime: "lmstudio"`.
+`doctor` checks the runtime's `/models` reachability; `probe` verifies tools/SSE
+against the local model. Tool calling and context limits depend on the pulled
+model. The local alias is never added to a free pool automatically.
+
 ## Behavior
 
 - **Transport-only.** Only `model` and `stream_options.include_usage` are
@@ -115,7 +153,10 @@ pinning uses `sticky.header`, body fields or a conversation fingerprint.
   durably (fsync + rename) before the upstream request; ledger write failure means
   no call. Pending reserves left by a crash are reconciled on startup (`first_byte`
   commits the estimate, otherwise released). `/stats.named_budgets` exposes live
-  spend and reservations.
+  spend and reservations. `budget_guard.warn_at` (default 0.8; 0 disables) adds
+  `X-Librewrap-Budget-Warning`, `/metrics` warning gauges, `doctor` warnings and a
+  `WARN` marker in `quotas` when spend+reserved reaches the threshold; requests are
+  never denied by the soft warning.
 - **Paid tiers stay explicit.** Zero-cost pools reject paid models unless the
   alias binds a named budget; paid direct aliases require `budget_guard_enforced`
   or a named budget. `premium` is `explicit_only` and is never in a ladder.
@@ -152,6 +193,10 @@ pinning uses `sticky.header`, body fields or a conversation fingerprint.
 | `GET /metrics` | Prometheus text metrics for counters, cooldowns, key pools, budgets and provider quotas; loopback or bearer like `/stats` |
 | `POST /admin/reload` / `POST /admin/shutdown` | Hot reload or graceful stop; loopback or bearer |
 
+Upstream non-retryable error bodies are scrubbed of credential-looking values
+(`Authorization: Bearer ...`, `sk-...`, `api_key`/`secret` JSON fields and the
+current provider key) before relay; successful responses are never modified.
+
 Errors use the OpenAI API error format
 (`{"error": {"message": "...", "type": "...", "code": "..."}}`): 400
 `invalid_json`/`invalid_body`/`context_length_exceeded`/`no_tools_capable_model`,
@@ -161,7 +206,8 @@ Errors use the OpenAI API error format
 `X-Librewrap-Provider`, `X-Librewrap-Model`, `X-Librewrap-Attempts`,
 `X-Librewrap-Cost`, `X-Librewrap-TTFT-Ms`, `X-Librewrap-Tier`,
 `X-Librewrap-Escalated`/`X-Librewrap-Escalation-Reason`,
-`X-Librewrap-Next-Reset` and `X-Librewrap-Budget-Remaining` (paid tiers).
+`X-Librewrap-Next-Reset`, `X-Librewrap-Budget-Remaining` (paid tiers) and
+`X-Librewrap-Budget-Warning` (at/above `warn_at`).
 
 ## Honest limitations
 
@@ -172,7 +218,11 @@ Errors use the OpenAI API error format
 - Sticky pins are memory-only and reset on restart; per-key cooldowns persist
   only when `server.state_file` is configured.
 - Legacy `budget_guard_enforced: true` aliases without a named budget keep
-  in-memory reservations (not crash-durable); prefer named budgets for paid tiers.
+  in-memory reservations (not crash-durable); `doctor` warns about them and
+  `librewrap migrate-budgets` converts them to named budgets with a config backup.
+- Upstream 402 billing errors (`insufficient_credits`/`insufficient balance`) open a
+  provider-wide `billing_blocked` cooldown (visible in `/stats`, `/metrics` and
+  `doctor`); top up the account and wait for cooldown expiry.
 - One currency per ledger: provider currencies must match `budget_guard.currency`
   (no FX conversion yet).
 - OpenAI dialect only; no response cache, semantic cache or decomposition.

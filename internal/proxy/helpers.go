@@ -222,6 +222,10 @@ func poolCandidates(alias *config.Alias) []candidate {
 }
 
 func (s *Server) selectCandidates(st *serverState, aliasName string, alias *config.Alias, sessionKey string, req map[string]any) ([]candidate, cooldownStatus, bool) {
+	return s.selectCandidatesMode(st, aliasName, alias, sessionKey, req, true)
+}
+
+func (s *Server) selectCandidatesMode(st *serverState, aliasName string, alias *config.Alias, sessionKey string, req map[string]any, advanceRR bool) ([]candidate, cooldownStatus, bool) {
 	if alias.Type == "direct" {
 		return []candidate{{provider: alias.Provider, model: alias.Model}}, cooldownStatus{}, false
 	}
@@ -229,7 +233,15 @@ func (s *Server) selectCandidates(st *serverState, aliasName string, alias *conf
 	pinned := s.pinnedRefFor(aliasName, sessionKey, req)
 	pinnedFound := movePinnedToFront(cands, pinned)
 	if !pinnedFound && alias.Strategy == "round_robin" {
-		cands = rotateCandidates(cands, s.nextRotation(aliasName, len(cands)))
+		start := 0
+		if advanceRR {
+			start = s.nextRotation(aliasName, len(cands))
+		} else {
+			s.rrMu.Lock()
+			start = s.rr[aliasName] % len(cands)
+			s.rrMu.Unlock()
+		}
+		cands = rotateCandidates(cands, start)
 	}
 	if h := s.getHealth(); h != nil {
 		available := h.filter(cands)

@@ -82,6 +82,18 @@ type BudgetGuardConfig struct {
 	StoragePath            string                        `yaml:"storage_path"`
 	OnLimitExceeded        LimitExceededConfig           `yaml:"on_limit_exceeded"`
 	AssumedMaxOutputTokens int                           `yaml:"assumed_max_output_tokens"`
+	WarnAt                 *float64                      `yaml:"warn_at"`
+}
+
+// DefaultBudgetWarnAt is the spend fraction that triggers budget soft warnings.
+const DefaultBudgetWarnAt = 0.8
+
+// WarnRatio returns the configured warning fraction (0 disables warnings).
+func (bg BudgetGuardConfig) WarnRatio() float64 {
+	if bg.WarnAt == nil {
+		return DefaultBudgetWarnAt
+	}
+	return *bg.WarnAt
 }
 
 // NamedBudgetConfig is one independently capped budget referenced by aliases.
@@ -161,6 +173,7 @@ type Provider struct {
 	TrustUsageCost       bool              `yaml:"trust_usage_cost"`
 	ProxyURL             string            `yaml:"proxy_url"`
 	ModelsURL            string            `yaml:"models_url"` // optional doctor/probe catalog override
+	Runtime              string            `yaml:"runtime"`    // optional local runtime: ollama|lmstudio|llamacpp
 	Models               map[string]*Model `yaml:"models"`
 }
 
