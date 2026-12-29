@@ -40,12 +40,16 @@ type attemptResult struct {
 	streamBreak        bool
 	lastErrorClass     string
 	lastUpstreamStatus int
+	retryAfter         string
+	written            bool
 }
 
 type responseMeta struct {
 	chosen    candidate
 	attempts  int
 	cost      float64
+	budget    string
+	requestID string
 	startedAt time.Time
 }
 
@@ -58,18 +62,20 @@ const (
 )
 
 type candidateOutcome struct {
-	kind         outcomeKind
-	status       int
-	body         []byte
-	contentType  string
-	retryAfter   string
-	err          error
-	usage        *usageInfo
-	relayedBytes int
-	outputChars  int
-	ttftMS       int64
-	badToolCalls int
-	clientAbort  bool
+	kind          outcomeKind
+	status        int
+	body          []byte
+	contentType   string
+	retryAfter    string
+	err           error
+	usage         *usageInfo
+	relayedBytes  int
+	outputChars   int
+	ttftMS        int64
+	badToolCalls  int
+	clientAbort   bool
+	rateRemaining string
+	rateReset     string
 }
 
 type upstreamFailure struct {
@@ -79,6 +85,10 @@ type upstreamFailure struct {
 }
 
 func (s *Server) attemptCandidates(st *serverState, ctx context.Context, w http.ResponseWriter, req map[string]any, aliasName string, alias *config.Alias, cands []candidate, stream bool, reserved float64, startedAt time.Time, requestID string, logger *slog.Logger) attemptResult {
+	return s.attemptCandidatesOpt(st, ctx, w, req, aliasName, alias, cands, stream, reserved, startedAt, requestID, logger, true)
+}
+
+func (s *Server) attemptCandidatesOpt(st *serverState, ctx context.Context, w http.ResponseWriter, req map[string]any, aliasName string, alias *config.Alias, cands []candidate, stream bool, reserved float64, startedAt time.Time, requestID string, logger *slog.Logger, writeErrors bool) attemptResult {
 	var last upstreamFailure
 	var lastCand candidate
 	lastErrorClass := ""
@@ -96,7 +106,10 @@ func (s *Server) attemptCandidates(st *serverState, ctx context.Context, w http.
 	for len(pending) > 0 {
 		remaining := deadline - time.Since(startedAt)
 		if deadline > 0 && remaining <= 0 {
-			res := writeExhausted(w, aliasName, saw429, last, attempts)
+			res := exhaustedResult(aliasName, saw429, last, attempts)
+			if writeErrors {
+				writeExhaustedResult(w, res, aliasName, saw429, last)
+			}
 			res.quota = sawQuota
 			res.route = routeLabel(st.cfg.ProxyFor(providerOf(st, lastCand.provider)))
 			res.lastErrorClass = lastErrorClass
@@ -149,7 +162,7 @@ func (s *Server) attemptCandidates(st *serverState, ctx context.Context, w http.
 		attempts++
 		lastCand = cand
 		attemptStart := time.Now()
-		meta := responseMeta{chosen: cand, attempts: attempts, cost: reserved, startedAt: startedAt}
+		meta := responseMeta{chosen: cand, attempts: attempts, cost: reserved, budget: alias.Budget, requestID: requestID, startedAt: startedAt}
 		out := s.runCandidate(st, ctx, w, prov, key, mdl, req, stream, meta, remaining)
 		route := routeLabel(st.cfg.ProxyFor(prov))
 		attemptDurationMS := time.Since(attemptStart).Milliseconds()
@@ -157,6 +170,7 @@ func (s *Server) attemptCandidates(st *serverState, ctx context.Context, w http.
 		switch out.kind {
 		case outcomeSuccess:
 			s.stats.recordAttempt(cand.provider, true)
+			s.recordRateHint(cand.provider, out.rateRemaining, out.rateReset)
 			s.noteCandidateSuccess(alias, cand)
 			streamBreak := false
 			breakClass := ""
@@ -281,7 +295,10 @@ func (s *Server) attemptCandidates(st *serverState, ctx context.Context, w http.
 			}
 			setLibrewrapHeaders(w, cand, attempts, reserved)
 			if retry {
-				res := writeExhausted(w, aliasName, saw429, last, attempts)
+				res := exhaustedResult(aliasName, saw429, last, attempts)
+				if writeErrors {
+					writeExhaustedResult(w, res, aliasName, saw429, last)
+				}
 				res.quota = sawQuota
 				res.route = route
 				res.lastErrorClass = lastErrorClass
@@ -293,11 +310,15 @@ func (s *Server) attemptCandidates(st *serverState, ctx context.Context, w http.
 				status: out.status, chosen: cand, attempts: attempts,
 				errorCode: "upstream_error", quota: sawQuota, route: route,
 				lastErrorClass: lastErrorClass, lastUpstreamStatus: lastUpstreamStatus,
+				written: true,
 			}
 		}
 	}
 	setLibrewrapHeaders(w, candidate{}, attempts, reserved)
-	res := writeExhausted(w, aliasName, saw429, last, attempts)
+	res := exhaustedResult(aliasName, saw429, last, attempts)
+	if writeErrors {
+		writeExhaustedResult(w, res, aliasName, saw429, last)
+	}
 	res.quota = sawQuota
 	res.route = routeLabel(st.cfg.ProxyFor(providerOf(st, lastCand.provider)))
 	res.lastErrorClass = lastErrorClass
@@ -378,24 +399,64 @@ func (s *Server) noteCandidateSuccess(alias *config.Alias, cand candidate) {
 	}
 }
 
-func writeExhausted(w http.ResponseWriter, aliasName string, saw429 bool, last upstreamFailure, attempts int) attemptResult {
-	res := attemptResult{status: http.StatusBadGateway, errorCode: "upstream_unavailable", attempts: attempts}
-	message := "all upstream candidates failed"
-	errType := "upstream_error"
+func exhaustedResult(aliasName string, saw429 bool, last upstreamFailure, attempts int) attemptResult {
+	res := attemptResult{status: http.StatusBadGateway, errorCode: "upstream_unavailable", attempts: attempts, retryAfter: last.retryAfter}
 	if saw429 || last.status == http.StatusTooManyRequests {
 		res.status = http.StatusTooManyRequests
 		res.errorCode = "free_pool_exhausted"
+		res.retryAfter = last.retryAfter
+	}
+	return res
+}
+
+func writeExhaustedResult(w http.ResponseWriter, res attemptResult, aliasName string, saw429 bool, last upstreamFailure) {
+	message := fmt.Sprintf("all upstream candidates failed for %q", aliasName)
+	errType := "upstream_error"
+	if res.status == http.StatusTooManyRequests {
 		errType = "rate_limit_exceeded"
 		message = fmt.Sprintf("all candidates for %q are rate-limited or exhausted; retry after Retry-After or explicitly switch to a paid profile (no automatic fallback)", aliasName)
 		if last.retryAfter != "" {
 			w.Header().Set("Retry-After", last.retryAfter)
+			if sec, err := strconv.Atoi(last.retryAfter); err == nil && sec > 0 {
+				setNextResetHeader(w, sec)
+			}
 		}
 	}
 	if last.err != nil && last.status == 0 {
 		message += ": " + last.err.Error()
 	}
 	writeAPIError(w, res.status, errType, res.errorCode, message)
+}
+
+func writeExhausted(w http.ResponseWriter, aliasName string, saw429 bool, last upstreamFailure, attempts int) attemptResult {
+	res := exhaustedResult(aliasName, saw429, last, attempts)
+	writeExhaustedResult(w, res, aliasName, saw429, last)
 	return res
+}
+
+func applyParamDialect(req map[string]any, mdl *config.Model) {
+	if mdl == nil || len(mdl.ParamDialect) == 0 {
+		return
+	}
+	for from, to := range mdl.ParamDialect {
+		v, ok := req[from]
+		if !ok {
+			continue
+		}
+		if _, exists := req[to]; !exists {
+			req[to] = v
+		}
+		delete(req, from)
+	}
+}
+
+func (s *Server) markFirstByte(meta responseMeta) {
+	if meta.budget == "" || meta.requestID == "" {
+		return
+	}
+	if err := s.guard.MarkFirstByte(meta.budget, meta.requestID); err != nil {
+		s.log.Warn("budget mark first byte failed", "budget", meta.budget, "request_id", meta.requestID, "err", err)
+	}
 }
 
 func cloneRequest(req map[string]any) map[string]any {
@@ -448,6 +509,9 @@ func (s *Server) runCandidate(st *serverState, ctx context.Context, w http.Respo
 			firstTimeout = remaining
 		}
 		idleTimeout := time.Duration(st.cfg.Server.StreamIdleTimeoutSec) * time.Second
+		if mdl.StreamIdleTimeoutSec > 0 {
+			idleTimeout = time.Duration(mdl.StreamIdleTimeoutSec) * time.Second
+		}
 		if idleTimeout <= 0 {
 			idleTimeout = defaultStreamIdleWait
 		}
@@ -459,17 +523,25 @@ func (s *Server) runCandidate(st *serverState, ctx context.Context, w http.Respo
 			kind: outcomeSuccess, status: http.StatusOK, usage: so.usage,
 			relayedBytes: so.relayedBytes, outputChars: so.outputChars, err: so.err,
 			ttftMS: so.ttftMS, badToolCalls: so.badToolCalls, clientAbort: so.clientAbort,
+			rateRemaining: resp.Header.Get("X-RateLimit-Remaining"),
+			rateReset:     resp.Header.Get("X-RateLimit-Reset"),
 		}
 	}
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return candidateOutcome{kind: outcomeRetryable, err: err}
 	}
-	return writeNonStream(w, resp, data, meta)
+	s.markFirstByte(meta)
+	out := writeNonStream(w, resp, data, meta)
+	out.rateRemaining = resp.Header.Get("X-RateLimit-Remaining")
+	out.rateReset = resp.Header.Get("X-RateLimit-Reset")
+	return out
 }
 
 func (s *Server) doUpstream(st *serverState, ctx context.Context, prov *config.Provider, key string, mdl *config.Model, req map[string]any, stream bool, remaining time.Duration) (*http.Response, context.CancelFunc, error) {
-	body, err := prepareUpstreamBody(cloneRequest(req), mdl.UpstreamName, stream, st.cfg.UsageFallback.InjectStreamUsage())
+	cloned := cloneRequest(req)
+	applyParamDialect(cloned, mdl)
+	body, err := prepareUpstreamBody(cloned, mdl.UpstreamName, stream, st.cfg.UsageFallback.InjectStreamUsage() && mdl.StreamOptionsSupported())
 	if err != nil {
 		return nil, nil, fmt.Errorf("encode upstream request: %w", err)
 	}
@@ -631,6 +703,7 @@ func (s *Server) relayStream(ctx context.Context, w http.ResponseWriter, resp *h
 	if err != nil {
 		return streamOutcome{beforeFirstByte: true, err: err}
 	}
+	s.markFirstByte(meta)
 	pump := newSSEPump(w)
 	setLibrewrapHeaders(w, meta.chosen, meta.attempts, meta.cost)
 	pump.out.ttftMS = time.Since(meta.startedAt).Milliseconds()

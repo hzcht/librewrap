@@ -60,7 +60,21 @@ logging:
   log_spending: true
 
 budget_guard:
-  currency: "RUB"     # every provider currency must match (no FX conversion)
+  currency: "RUB"
+  # Day boundary for budget rollover: "local" (MSK on this host) or "utc".
+  day_boundary: "local"
+  # Named independent budgets; aliases bind them via `budget: <name>`.
+  budgets:
+    cheap:
+      daily_limit: 30.0
+      monthly_limit: 600.0
+      hard_stop: true
+      day_boundary: "local"
+    premium:
+      daily_limit: 150.0
+      monthly_limit: 2000.0
+      hard_stop: true
+      day_boundary: "local"     # every provider currency must match (no FX conversion)
   limits:
     daily: 150.00     # 0 = unlimited
     monthly: 2000.00  # 0 = unlimited
@@ -207,6 +221,22 @@ providers:
         cost_per_1m_output: 462.7226
         context_window: 1000000
         max_output_tokens: 16384
+      qwen3.7-flash:
+        upstream_name: "qwen3.7-flash"
+        cost_per_1m_input: 3.45
+        cost_per_1m_output: 14.94
+        context_window: 1000000
+        max_output_tokens: 8192
+        # Optional transport-only model overrides:
+        # supports_stream_options: false   # do not inject stream_options.include_usage
+        # stream_idle_timeout_sec: 30      # per-model SSE idle timeout override
+        # param_dialect: {max_tokens: max_completion_tokens}
+      deepseek-flash:
+        upstream_name: "deepseek-flash"
+        cost_per_1m_input: 34.47
+        cost_per_1m_output: 138.0
+        context_window: 1000000
+        max_output_tokens: 8192
 
 aliases:
   # Main free pool: explicit tools-capable models with >=128k context. Sticky per
@@ -344,6 +374,51 @@ aliases:
     type: "direct"
     provider: "redmadrouter"
     model: "deepseek-v4-pro"
+    budget: "premium"
+    explicit_only: true
     budget_guard_enforced: true
     fallback_policy:
       enabled: false
+
+  # Paid flash-class pool bounded by the named "cheap" budget. It is reachable
+  # explicitly or as a ladder tier; never a silent fallback from free pools.
+  librewrap/cheap:
+    type: "pool"
+    strategy: "priority"
+    budget: "cheap"
+    budget_guard_enforced: true
+    # Cap the per-request reservation when the client sends no max_tokens.
+    reserve_max_output_tokens: 8192
+    sticky:
+      enabled: true
+      header: "X-Session-ID"
+      fallback_to_client_hash: true
+      ttl_sec: 3600
+    pool:
+      - provider: "redmadrouter"
+        model: "qwen3.7-flash"
+        priority: 1
+      - provider: "redmadrouter"
+        model: "deepseek-flash"
+        priority: 2
+    fallback_policy:
+      retry_on_status: [408, 429, 500, 502, 503, 504]
+      fallback_until_first_byte_only: true
+
+  # Ladder: free pool first; escalate before the first client byte to cheap
+  # when the free tier is exhausted or cannot serve the request. premium is
+  # explicit_only and validation forbids it in a ladder. Budget denial stops
+  # the ladder with 402 budget_exhausted.
+  librewrap/auto:
+    type: "ladder"
+    tiers: ["librewrap/free", "librewrap/cheap"]
+    escalate_on: ["pool_exhausted", "candidates_exhausted", "capability_gap", "context_gap"]
+    # Do not start the next tier with less than this many failover-deadline
+    # seconds remaining (0 = only the deadline itself stops escalation).
+    escalation_min_reserve_sec: 0
+    restick_after_escalation: true
+    sticky:
+      enabled: true
+      header: "X-Session-ID"
+      fallback_to_client_hash: true
+      ttl_sec: 3600

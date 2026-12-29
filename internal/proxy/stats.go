@@ -252,6 +252,7 @@ type statsResponse struct {
 	StartedAt           string                          `json:"started_at"`
 	ConfigLoadedAt      string                          `json:"config_loaded_at"`
 	Budget              budget.Status                   `json:"budget"`
+	NamedBudgets        map[string]budget.Status        `json:"named_budgets,omitempty"`
 	Aliases             map[string]counters             `json:"aliases"`
 	Providers           map[string]counters             `json:"providers"`
 	Cooldowns           []cooldownInfo                  `json:"cooldowns"`
@@ -287,6 +288,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		StartedAt:           s.stats.started.UTC().Format(time.RFC3339),
 		ConfigLoadedAt:      st.loadedAt.UTC().Format(time.RFC3339),
 		Budget:              s.guard.Status(),
+		NamedBudgets:        s.guard.NamedStatuses(),
 		Aliases:             aliases,
 		Providers:           providers,
 		Cooldowns:           h.snapshot(),

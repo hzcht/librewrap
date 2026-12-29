@@ -33,18 +33,20 @@ commit secret values; tests must use dummy `t.Setenv` values.
 | Path | Responsibility |
 |---|---|
 | `cmd/librewrap/main.go` | Flag/subcommand parsing, `serve`, logger setup, dry-run/ledger output. |
+| `cmd/librewrap/extras.go` | `estimate`, `quotas` (provider usage/cooldowns/named budgets from `/stats`), `savings` commands. |
 | `cmd/librewrap/lifecycle.go` | PID file, health checks, `stop`/`restart`, detached spawn, fresh-`.env` loader, config watcher with debounce. |
 | `cmd/librewrap/opencodecfg.go` | Builds the `providers.librewrap` JSON snippet; never embeds a real key. |
 | `cmd/librewrap/proc_*.go` | Platform-specific detached-process attributes. |
 | `internal/config` | Strict YAML (`KnownFields`), `${ENV}` expansion, defaults, validation, strategies, provider guards; contract in `doc.go`. |
 | `internal/netx` | Per-provider HTTP transport with explicit route (`proxy_url` → `proxy.url` → environment). |
-| `internal/budget` | JSON ledger Guard: `Reserve` → `Commit`, daily/monthly caps, atomic replace, `UpdateLimits`. |
+| `internal/budget` | JSON ledger v2 Guard: legacy `Reserve` → `Commit` plus named budgets and durable `pending` reservations (`named.go`) with `MarkFirstByte`, startup reconciliation, `NamedStatuses`; fsync + atomic replace; live `UpdateLimits`/`SetDayBoundary`/`SetBudgets`. |
 | `internal/proxy/server.go` | `Server`, `serverState` atomic snapshot, `Reload`, `Handler` routes/auth, sticky key store, key pool, model listing. |
-| `internal/proxy/handler.go` | `handleChat`, preflight errors, budget reserve, token resolution, request logs. |
-| `internal/proxy/upstream.go` | Attempt queue, failover deadline, key rotation, streaming relay, stream idle timeout. |
+| `internal/proxy/handler.go` | `handleChat`, preflight errors, budget reserve (named-budget durable / legacy), token resolution, request logs. |
+| `internal/proxy/ladder.go` | `handleLadderChat`: ordered tiers, `escalate_on`, min-reserve check, per-tier budget reserve, escalation headers, sticky re-stick. |
+| `internal/proxy/upstream.go` | Attempt queue, failover deadline, key rotation, streaming relay, per-model stream idle timeout, `param_dialect`, `supports_stream_options`, first-byte budget marking. |
 | `internal/proxy/health.go` | Candidate/provider cooldowns, reasons, `Retry-After`/quota reset parsing hooks, `/stats` cooldown views. |
 | `internal/proxy/classify.go` | Failure classification, quota markers/reset parsing, capability/context filtering, lineage hashes, alias limits. |
-| `internal/proxy/balance.go` | `balanced` ordering, UTC-day load counters, proactive provider quota guards, `/stats.provider_usage`. |
+| `internal/proxy/balance.go` | Scarcity-aware `balanced` ordering, UTC-day load counters, proactive provider quotas, passive rate hints, `/stats.provider_usage`. |
 | `internal/proxy/state.go` | Optional atomic state snapshot (`server.state_file`): load, dirty flush, shutdown flush. |
 | `internal/proxy/stats.go` | In-memory counters, recent-requests ring, `/stats` response and access rule. |
 | `internal/proxy/tooljson.go` | Post-response `bad_tool_json` validation (non-stream and SSE delta accumulator). |
@@ -57,11 +59,20 @@ commit secret values; tests must use dummy `t.Setenv` values.
 
 `docs/ARCH.md`, README and package doc comments list the full contracts. The quick checklist:
 
-- `/v1/chat/completions` is transport-only: only `model` and
-  `stream_options.include_usage` may be rewritten. Never trim/summarize messages,
-  inject DAGs/caches/classifiers or add hidden retries after the first client write.
-- Pools are zero-cost only; paid models require a `direct` alias with
-  `budget_guard_enforced: true` and fallback disabled. Never fall back to paid.
+- `/v1/chat/completions` is transport-only: only `model`,
+  `stream_options.include_usage` (skipped when `supports_stream_options: false`) and
+  the declared per-model `param_dialect` (`max_tokens` → `max_completion_tokens`) may
+  be rewritten. Never trim/summarize messages, inject DAGs/caches/classifiers or add
+  hidden retries/escalation after the first client write.
+- Zero-cost pools reject paid models unless the alias binds a named budget; paid
+  direct aliases require `budget_guard_enforced: true` or a named budget and no
+  fallback. Ladders stop at explicitly configured, budget-capped tiers; `premium` is
+  `explicit_only` and validation rejects it in a ladder. Never fall back to paid
+  silently.
+- Named-budget reservations happen before the paid upstream call, are written to
+  ledger v2 with fsync + atomic rename, fail closed on write errors, and are
+  released/committed exactly once. Pending entries reconcile at startup by
+  `first_byte`. `budget_exhausted` stops a ladder; `client_error` never escalates.
 - Failover only before the first meaningful SSE `data:` chunk and before any client
   write; bounded by `failover_deadline_sec`. Mid-stream errors pass through.
 - Config secrets are `${ENV}` references only; literal keys fail at load. Logs,
@@ -77,9 +88,12 @@ commit secret values; tests must use dummy `t.Setenv` values.
    `models` with `upstream_name` and prices. Pool models must have zero prices. Set
    `context_window`, `max_output_tokens`, `supports_tools` when known; optional
    `max_in_flight`, `max_requests_per_minute`, `max_requests_per_day`, `models_url`.
-3. Add pool entries with `priority` under the desired alias; use `type: direct` +
-   `budget_guard_enforced: true` for paid models. `strategy: balanced` is the local
-   default for free pools.
+3. Add pool entries with `priority` under the desired alias; `strategy: balanced` is
+   the local default for free pools. Paid models need a named budget
+   (`budget_guard.budgets.<name>` + `budget: <name>`) or, for a legacy direct alias,
+   `type: direct` + `budget_guard_enforced: true`. Add ladders with `type: ladder`,
+   ordered `tiers`, `escalate_on` and `restick_after_escalation`; never include an
+   `explicit_only` alias (for example `premium`) in a ladder.
 4. Verify with `--dry-run`, `librewrap doctor --json`, and
    `librewrap probe --tools --stream --json`; then sync
    `librewrap opencode-config` limits with `~/.config/opencode/opencode.jsonc`.
@@ -90,8 +104,10 @@ commit secret values; tests must use dummy `t.Setenv` values.
 
 Update `internal/config/types.go` (yaml tag), `defaults.go` if it has a default,
 `validate.go` (bounds/restrictions), config tests, `config.example.yaml`,
-`README.md`, `docs/ARCH.md`, `internal/config/doc.go` and `CHANGELOG.md`. If changing
-it live is unsafe, reject the change in `Server.Reload`.
+`README.md`, `README.ru.md`, `docs/ARCH.md`, `internal/config/doc.go` and
+`CHANGELOG.md`. If changing it live is unsafe, reject the change in `Server.Reload`
+(`server.listen`, `budget_guard.storage_path`, `budget_guard.currency`,
+`server.state_file`).
 
 ### Add a failure class or quota marker
 
@@ -125,6 +141,7 @@ go build ./...
 go vet ./...
 go test ./... -count=1
 go test ./internal/proxy -run TestQuotaExhaustion -count=1
+wsl go test -race ./... -count=1          # or GitHub Actions ubuntu job; needs cgo/gcc
 go test ./internal/... -coverprofile cover.out -count=1
 go tool cover -func cover.out                 # internal target >= 80% per package
 golangci-lint run ./...
@@ -141,7 +158,15 @@ go run ./cmd/librewrap --config config.yaml --env-file .env --dry-run
   CLI lifecycle tests use the helper-process pattern in `cmd/librewrap/helpers_test.go`.
 - Do not weaken tests, lint/security config or checks to pass; `//nolint`/`#nosec`
   requires an inline justification (existing exceptions are platform/URL checks).
-- `go test -race` cannot run on this Windows host (no cgo/gcc); run it in WSL/CI.
+- `go test -race` cannot run on this Windows host (no cgo/gcc); run it in WSL
+  (`wsl.exe bash -lc "cd /mnt/e/proj/ai_wrap && go test -race ./... -count=1"`) or
+  the Ubuntu job in `.github/workflows/ci.yml`. Keep `serve_watch_test.go`'s listen
+  error deterministic (invalid port): Go 1.27 on Linux may allow a second bind on a
+  busy port via `SO_REUSEPORT`.
+- `.github/workflows/ci.yml` pins tool versions (gofumpt v0.12.0, golangci-lint
+  v2.15.0, gosec v2.30.0, govulncheck v1.10.0, gitleaks v8.30.1) and runs gofumpt,
+  build/vet/mod verify, tests (`-race` on Ubuntu), lint, gosec, govulncheck and
+  gitleaks on push to `main` and pull requests.
 - `cover.out`, `*.exe`, `data/` and logs are local artifacts; never commit them.
 
 ## Debugging
@@ -160,12 +185,18 @@ go run ./cmd/librewrap --config config.yaml --env-file .env --dry-run
     `provider quota guard skipped candidate`, `provider queue wait` (`queued_wait_ms`).
 - Read-only snapshots:
   `Invoke-RestMethod http://127.0.0.1:18080/stats | ConvertTo-Json -Depth 8`.
-  Key blocks: `budget`, `aliases`/`providers` counters, `cooldowns` (`reason`,
-  `cooling_until`), `provider_cooldowns`, `provider_usage`, `provider_keys`,
+  Key blocks: `budget`, `named_budgets`, `aliases`/`providers` counters, `cooldowns`
+  (`reason`, `cooling_until`), `provider_cooldowns`, `provider_usage` (including
+  passive `rate_limit_remaining`/`rate_limit_reset` hints), `provider_keys`,
   `recent_requests`, `unexpected_cost`, `bad_tool_json_total`,
   `quota_exhausted_total`, `stream_breaks_total`.
 - `librewrap doctor --json` checks config/env names, provider catalogs, local
-  health/stats, budget, opencode.jsonc limits and staleness; it does not call chat.
+  health/stats, budget, opencode.jsonc limits/default-model bypass and staleness; it
+  does not call chat.
+- `librewrap estimate --file request.json [--alias librewrap/auto]` estimates cost
+  per tier without calling upstream; `librewrap quotas` and `librewrap savings`
+  query the running server's `/stats` (provider usage, cooldowns, named budgets,
+  free-tier savings at the cheapest paid model price).
 - `librewrap probe --tools --stream --json` verifies real zero-cost chat/tool/SSE paths
   and skips paid models.
 - `server.state_file` (`data/librewrap.state.json` locally) persists load counters,
@@ -179,9 +210,12 @@ go run ./cmd/librewrap --config config.yaml --env-file .env --dry-run
 3. Update README/ARCH/FREE_MODELS/documentation tables and `doc.go` if behavior changed.
 4. Run the full gate above; build `data/librewrap.exe`.
 5. Graceful stop → replace binary → `restart`, verify `/healthz` version, `doctor`,
-   `/stats`, a zero-cost smoke request and (when needed) state persistence across
-   restart. Note restart-only config changes: `server.listen`,
-   `budget_guard.storage_path`, `budget_guard.currency`, `server.state_file`.
+   `/stats` (including `named_budgets`), a zero-cost smoke request, a ladder/budget
+   smoke check when changed, and (when needed) state persistence across restart.
+   Note restart-only config changes: `server.listen`, `budget_guard.storage_path`,
+   `budget_guard.currency`, `server.state_file`.
+6. Commit with Conventional Commits, push `main` and confirm the CI workflow
+   (Ubuntu `-race` + Windows + security scans) is green.
 
 ## Known limitations
 
@@ -189,6 +223,10 @@ go run ./cmd/librewrap --config config.yaml --env-file .env --dry-run
   provider quota accounting; remaining quota is learned from upstream 429/reset data.
 - Sticky pins and lineage hashes stay in memory (reset on restart); `state_file`
   restores cooldowns/load/quota windows only. Key-index cooldowns are memory-only.
+- Legacy `budget_guard_enforced: true` aliases without a named budget use the
+  in-memory global reservation (not crash-durable); prefer named budgets for paid
+  tiers.
+- No `init --opencode` command: add the `opencode-config` block manually and point
+  the default model at a librewrap alias; `doctor` warns when it bypasses librewrap.
 - `doctor` checks `/models` reachability, not chat quota; use `probe` for chat.
-- No git repository/CI is wired in the current workspace; `go test -race` is a
-  WSL/CI-only check.
+- `go test -race` is not available on this Windows host without gcc; use WSL or CI.

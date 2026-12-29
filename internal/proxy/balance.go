@@ -19,12 +19,37 @@ type providerQuotaState struct {
 
 // providerQuotaInfo is the read-only /stats view of proactive provider quotas.
 type providerQuotaInfo struct {
-	RequestsPerMinute    int `json:"requests_per_minute"`
-	MaxRequestsPerMinute int `json:"max_requests_per_minute,omitempty"`
-	RequestsPerDay       int `json:"requests_per_day"`
-	MaxRequestsPerDay    int `json:"max_requests_per_day,omitempty"`
-	MinuteResetsInSec    int `json:"minute_resets_in_sec,omitempty"`
-	DayResetsInSec       int `json:"day_resets_in_sec,omitempty"`
+	RequestsPerMinute    int    `json:"requests_per_minute"`
+	MaxRequestsPerMinute int    `json:"max_requests_per_minute,omitempty"`
+	RequestsPerDay       int    `json:"requests_per_day"`
+	MaxRequestsPerDay    int    `json:"max_requests_per_day,omitempty"`
+	MinuteResetsInSec    int    `json:"minute_resets_in_sec,omitempty"`
+	DayResetsInSec       int    `json:"day_resets_in_sec,omitempty"`
+	RateLimitRemaining   string `json:"rate_limit_remaining,omitempty"`
+	RateLimitReset       string `json:"rate_limit_reset,omitempty"`
+}
+
+func (s *Server) recordRateHint(provider, remaining, reset string) {
+	if remaining == "" && reset == "" {
+		return
+	}
+	s.rateMu.Lock()
+	defer s.rateMu.Unlock()
+	prev := s.rateHints[provider]
+	if remaining == "" {
+		remaining = prev.Remaining
+	}
+	if reset == "" {
+		reset = prev.Reset
+	}
+	s.rateHints[provider] = rateHint{Remaining: remaining, Reset: reset}
+}
+
+func (s *Server) rateHint(provider string) (rateHint, bool) {
+	s.rateMu.Lock()
+	defer s.rateMu.Unlock()
+	h, ok := s.rateHints[provider]
+	return h, ok
 }
 
 func (s *Server) now() time.Time {
@@ -62,7 +87,7 @@ func (s *Server) recordAttemptLoad(provider, model string, now time.Time) {
 // sortBalanced orders candidates for the balanced strategy: lower priority
 // numbers stay first, then providers with fewer attempts today, then models
 // with fewer attempts today. Equal scores keep config order (stable sort).
-func (s *Server) sortBalanced(cands []candidate, alias *config.Alias) {
+func (s *Server) sortBalanced(cands []candidate, alias *config.Alias, cfg *config.Config) {
 	if len(cands) < 2 {
 		return
 	}
@@ -75,10 +100,31 @@ func (s *Server) sortBalanced(cands []candidate, alias *config.Alias) {
 	s.ensureLoadDayLocked(now)
 	provLoad := make(map[string]int64, len(cands))
 	modLoad := make(map[string]int64, len(cands))
+	provFrac := make(map[string]float64, len(cands))
 	for _, c := range cands {
 		key := healthKey(c)
 		provLoad[c.provider] = s.providerLoad[c.provider]
 		modLoad[key] = s.modelLoad[key]
+		if _, ok := provFrac[c.provider]; !ok {
+			frac := 1.0
+			if prov := cfg.Providers[c.provider]; prov != nil {
+				q := s.quotaStateLocked(c.provider, now)
+				if prov.MaxRequestsPerDay > 0 {
+					if f := float64(prov.MaxRequestsPerDay-q.dayCount) / float64(prov.MaxRequestsPerDay); f < frac {
+						frac = f
+					}
+				}
+				if prov.MaxRequestsPerMinute > 0 {
+					if f := float64(prov.MaxRequestsPerMinute-q.minuteCount) / float64(prov.MaxRequestsPerMinute); f < frac {
+						frac = f
+					}
+				}
+			}
+			if frac < 0 {
+				frac = 0
+			}
+			provFrac[c.provider] = frac
+		}
 	}
 	s.quotaMu.Unlock()
 	sort.SliceStable(cands, func(i, j int) bool {
@@ -86,6 +132,10 @@ func (s *Server) sortBalanced(cands []candidate, alias *config.Alias) {
 		pi, pj := priorities[ki], priorities[kj]
 		if pi != pj {
 			return pi < pj
+		}
+		fi, fj := provFrac[cands[i].provider], provFrac[cands[j].provider]
+		if fi != fj {
+			return fi > fj
 		}
 		li, lj := provLoad[cands[i].provider], provLoad[cands[j].provider]
 		if li != lj {
@@ -210,6 +260,10 @@ func (s *Server) providerUsageSnapshot(cfg *config.Config) map[string]providerQu
 			MaxRequestsPerMinute: prov.MaxRequestsPerMinute,
 			MaxRequestsPerDay:    prov.MaxRequestsPerDay,
 		}
+		if hint, ok := s.rateHint(name); ok {
+			info.RateLimitRemaining = hint.Remaining
+			info.RateLimitReset = hint.Reset
+		}
 		if st != nil {
 			// Normalize window counters without creating state for idle providers.
 			minStart := now.UTC().Truncate(time.Minute)
@@ -227,7 +281,7 @@ func (s *Server) providerUsageSnapshot(cfg *config.Config) map[string]providerQu
 				info.DayResetsInSec = int(math.Ceil(dayStart.Add(24 * time.Hour).Sub(now).Seconds()))
 			}
 		}
-		if prov.MaxRequestsPerMinute > 0 || prov.MaxRequestsPerDay > 0 || info.RequestsPerMinute > 0 || info.RequestsPerDay > 0 {
+		if prov.MaxRequestsPerMinute > 0 || prov.MaxRequestsPerDay > 0 || info.RequestsPerMinute > 0 || info.RequestsPerDay > 0 || info.RateLimitRemaining != "" {
 			out[name] = info
 		}
 	}

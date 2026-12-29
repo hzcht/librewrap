@@ -76,6 +76,9 @@ type Server struct {
 	stateDirty  atomic.Bool
 	stateSaveMu sync.Mutex // serializes FlushState
 
+	rateMu    sync.Mutex // protects rateHints
+	rateHints map[string]rateHint
+
 	quotaMu      sync.Mutex // protects quotaStates and load counters
 	quotaStates  map[string]*providerQuotaState
 	loadDay      string
@@ -83,6 +86,11 @@ type Server struct {
 	modelLoad    map[string]int64
 
 	stats *statsTracker
+}
+
+type rateHint struct {
+	Remaining string
+	Reset     string
 }
 
 type stickyEntry struct {
@@ -126,6 +134,7 @@ func New(cfg *config.Config, guard *budget.Guard, logger *slog.Logger) *Server {
 		streamBreaks: map[string][]time.Time{},
 		clock:        time.Now,
 		quotaStates:  map[string]*providerQuotaState{},
+		rateHints:    map[string]rateHint{},
 		providerLoad: map[string]int64{},
 		modelLoad:    map[string]int64{},
 		health:       health,
@@ -241,6 +250,8 @@ func (s *Server) Reload(newCfg *config.Config) error {
 		s.setHealth(nil)
 	}
 	s.guard.UpdateLimits(newCfg.BudgetGuard.Limits.Daily, newCfg.BudgetGuard.Limits.Monthly)
+	s.guard.SetDayBoundary(newCfg.BudgetGuard.DayBoundary)
+	s.guard.SetBudgets(newCfg.BudgetGuard.BudgetConfigs())
 	s.reloadMu.Lock()
 	s.state.Store(st)
 	s.cfg = newCfg

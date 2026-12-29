@@ -22,26 +22,65 @@ type Options struct {
 	Currency     string
 	DailyLimit   float64
 	MonthlyLimit float64
+	DayBoundary  string
+	Budgets      map[string]BudgetConfig
+}
+
+// BudgetConfig describes one named budget with its own caps and day boundary.
+type BudgetConfig struct {
+	DailyLimit   float64
+	MonthlyLimit float64
+	DayBoundary  string
+	HardStop     bool
 }
 
 // Guard tracks reservations and persistent spend for one currency.
 // All methods are safe for concurrent use.
 type Guard struct {
-	mu           sync.Mutex // protects reserved and ledger
+	mu           sync.Mutex // protects reserved, ledger and named state
 	path         string
 	currency     string
 	dailyLimit   float64
 	monthlyLimit float64
 	reserved     float64
+	dayBoundary  string
+	budgets      map[string]BudgetConfig
+	reservedBy   map[string]float64
 	ledger       ledger
 	now          func() time.Time
 }
 
 type ledger struct {
-	Currency     string             `json:"currency,omitempty"`
-	SpentDaily   map[string]float64 `json:"spent_daily"`
-	SpentMonthly map[string]float64 `json:"spent_monthly"`
-	UpdatedAt    string             `json:"updated_at,omitempty"`
+	Version      int                      `json:"version,omitempty"`
+	Currency     string                   `json:"currency,omitempty"`
+	SpentDaily   map[string]float64       `json:"spent_daily,omitempty"`
+	SpentMonthly map[string]float64       `json:"spent_monthly,omitempty"`
+	Budgets      map[string]*namedLedger  `json:"budgets,omitempty"`
+	Pending      map[string]*pendingEntry `json:"pending,omitempty"`
+	UpdatedAt    string                   `json:"updated_at,omitempty"`
+}
+
+type namedLedger struct {
+	Day      dayLedger   `json:"day"`
+	Month    monthLedger `json:"month"`
+	Reserved float64     `json:"reserved,omitempty"`
+}
+
+type dayLedger struct {
+	Key   string  `json:"key"`
+	Spent float64 `json:"spent"`
+}
+
+type monthLedger struct {
+	Key   string  `json:"key"`
+	Spent float64 `json:"spent"`
+}
+
+type pendingEntry struct {
+	Budget    string  `json:"budget"`
+	Amount    float64 `json:"amount"`
+	TS        string  `json:"ts"`
+	FirstByte bool    `json:"first_byte"`
 }
 
 // Status is a point-in-time snapshot of the guard state for CLI reporting.
@@ -65,6 +104,9 @@ func New(opts Options) (*Guard, error) {
 		currency:     opts.Currency,
 		dailyLimit:   opts.DailyLimit,
 		monthlyLimit: opts.MonthlyLimit,
+		dayBoundary:  normalizeBoundary(opts.DayBoundary),
+		budgets:      cloneBudgets(opts.Budgets),
+		reservedBy:   map[string]float64{},
 		now:          time.Now,
 		ledger:       newLedger(opts.Currency),
 	}
@@ -91,6 +133,15 @@ func New(opts Options) (*Guard, error) {
 	if g.ledger.SpentMonthly == nil {
 		g.ledger.SpentMonthly = map[string]float64{}
 	}
+	if g.ledger.Budgets == nil {
+		g.ledger.Budgets = map[string]*namedLedger{}
+	}
+	if g.ledger.Pending == nil {
+		g.ledger.Pending = map[string]*pendingEntry{}
+	}
+	if err := g.reconcilePendingLocked(); err != nil {
+		return nil, err
+	}
 	return g, nil
 }
 
@@ -99,6 +150,8 @@ func newLedger(currency string) ledger {
 		Currency:     currency,
 		SpentDaily:   map[string]float64{},
 		SpentMonthly: map[string]float64{},
+		Budgets:      map[string]*namedLedger{},
+		Pending:      map[string]*pendingEntry{},
 	}
 }
 
@@ -149,6 +202,7 @@ func (g *Guard) Commit(reserved, actual float64) error {
 }
 
 func (g *Guard) persistLocked() error {
+	g.ledger.Version = 2
 	data, err := json.MarshalIndent(g.ledger, "", "  ")
 	if err != nil {
 		return fmt.Errorf("budget: encode ledger: %w", err)
@@ -164,13 +218,33 @@ func (g *Guard) persistLocked() error {
 
 func replaceFileAtomic(path string, data []byte) error {
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	// #nosec G304 -- ledger path is operator-configured; tmp is derived from it.
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
 		return fmt.Errorf("budget: write temp ledger: %w", err)
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("budget: write temp ledger: %w", err)
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("budget: sync temp ledger: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("budget: close temp ledger: %w", err)
 	}
 	if err := os.Rename(tmp, path); err != nil {
 		return fmt.Errorf("budget: replace ledger: %w", err)
 	}
 	return nil
+}
+
+// SetDayBoundary replaces the default day boundary ("local" or "utc").
+func (g *Guard) SetDayBoundary(b string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.dayBoundary = normalizeBoundary(b)
 }
 
 // UpdateLimits replaces the daily and monthly caps without touching the ledger.

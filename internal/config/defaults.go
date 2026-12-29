@@ -67,6 +67,18 @@ func (c *Config) applyBudgetDefaults() {
 	if bg.AssumedMaxOutputTokens <= 0 {
 		bg.AssumedMaxOutputTokens = 4096
 	}
+	if bg.DayBoundary == "" {
+		bg.DayBoundary = "local"
+	}
+	for name, b := range bg.Budgets {
+		if b == nil {
+			continue
+		}
+		_ = name
+		if b.DayBoundary == "" {
+			b.DayBoundary = bg.DayBoundary
+		}
+	}
 	if c.UsageFallback.Tokenizer == "" {
 		c.UsageFallback.Tokenizer = "chars_div_4"
 	}
@@ -121,6 +133,9 @@ func (c *Config) applyAliasDefaults() {
 		}
 		if len(a.FallbackPolicy.RetryOnStatus) == 0 {
 			a.FallbackPolicy.RetryOnStatus = []int{404, 429, 500, 502, 503, 504}
+		}
+		if a.Type == "ladder" && len(a.EscalateOn) == 0 {
+			a.EscalateOn = []string{"pool_exhausted", "candidates_exhausted", "capability_gap", "context_gap"}
 		}
 	}
 }

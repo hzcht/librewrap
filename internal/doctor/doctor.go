@@ -359,6 +359,8 @@ func fetchConfigLoadedAt(ctx context.Context, client *http.Client, base string, 
 
 func checkBudget(cfg *config.Config, rep *Report) *budget.Status {
 	guard, err := budget.New(budget.Options{
+		DayBoundary:  cfg.BudgetGuard.DayBoundary,
+		Budgets:      cfg.BudgetGuard.BudgetConfigs(),
 		StoragePath:  cfg.BudgetGuard.StoragePath,
 		Currency:     cfg.BudgetGuard.Currency,
 		DailyLimit:   cfg.BudgetGuard.Limits.Daily,
@@ -390,6 +392,7 @@ func resolveOpencodePath(explicit string) string {
 }
 
 type opencodeDoc struct {
+	Model     string `json:"model"`
 	Providers map[string]struct {
 		Settings struct {
 			BaseURL string `json:"baseURL"`
@@ -525,6 +528,17 @@ func checkOpencode(cfg *config.Config, path string) []string {
 		warnings = append(warnings, fmt.Sprintf("opencode_base_url_mismatch: providers.librewrap.settings.baseURL=%s, expected %s", prov.Settings.BaseURL, expectedURL))
 	}
 	keys := make([]string, 0, len(prov.Models))
+	knownIDs := map[string]bool{}
+	for key, m := range prov.Models {
+		id := m.ModelID
+		if id == "" {
+			id = key
+		}
+		knownIDs[id] = true
+	}
+	if doc.Model != "" && !knownIDs[doc.Model] {
+		warnings = append(warnings, fmt.Sprintf("opencode_default_model_bypass: default model %q is not served by providers.librewrap; traffic bypasses librewrap and Budget Guard", doc.Model))
+	}
 	for key := range prov.Models {
 		keys = append(keys, key)
 	}

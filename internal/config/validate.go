@@ -62,6 +62,24 @@ func (c *Config) validateBasics(add func(string, ...any)) {
 	if bg.AssumedMaxOutputTokens <= 0 {
 		add("budget_guard.assumed_max_output_tokens must be positive")
 	}
+	if bg.DayBoundary != "local" && bg.DayBoundary != "utc" {
+		add("budget_guard.day_boundary must be \"local\" or \"utc\" (got %q)", bg.DayBoundary)
+	}
+	for name, b := range bg.Budgets {
+		if b == nil {
+			add("budget_guard.budgets[%q]: empty definition", name)
+			continue
+		}
+		if strings.TrimSpace(name) == "" {
+			add("budget_guard.budgets: name must not be empty")
+		}
+		if math.IsNaN(b.DailyLimit) || math.IsNaN(b.MonthlyLimit) || b.DailyLimit < 0 || b.MonthlyLimit < 0 {
+			add("budget_guard.budgets[%q]: limits must be non-negative numbers", name)
+		}
+		if b.DayBoundary != "" && b.DayBoundary != "local" && b.DayBoundary != "utc" {
+			add("budget_guard.budgets[%q]: day_boundary must be \"local\" or \"utc\" (got %q)", name, b.DayBoundary)
+		}
+	}
 	if c.PoolHealth.BaseCooldownSec <= 0 {
 		add("pool_health.base_cooldown_sec must be positive")
 	}
@@ -168,6 +186,14 @@ func (c *Config) validateProvider(name string, p *Provider, add func(string, ...
 		if m.ContextWindow < 0 || m.MaxOutputTokens < 0 {
 			add("provider %q model %q: context_window and max_output_tokens must be non-negative", name, mname)
 		}
+		if m.StreamIdleTimeoutSec < 0 {
+			add("provider %q model %q: stream_idle_timeout_sec must be non-negative", name, mname)
+		}
+		for from, to := range m.ParamDialect {
+			if from != "max_tokens" || to != "max_completion_tokens" {
+				add("provider %q model %q: param_dialect only supports max_tokens -> max_completion_tokens (got %q -> %q)", name, mname, from, to)
+			}
+		}
 	}
 }
 
@@ -190,13 +216,23 @@ func (c *Config) validateAlias(name string, a *Alias, add func(string, ...any)) 
 	default:
 		add("alias %q: strategy must be \"round_robin\", \"priority\" or \"balanced\" (got %q)", name, a.Strategy)
 	}
+	if a.Budget != "" {
+		if _, ok := c.BudgetGuard.Budgets[a.Budget]; !ok {
+			add("alias %q: references unknown budget_guard.budgets[%q]", name, a.Budget)
+		}
+	}
+	if a.ReserveMaxOutputTokens < 0 || a.EscalationMinReserveSec < 0 {
+		add("alias %q: reserve_max_output_tokens and escalation_min_reserve_sec must be non-negative", name)
+	}
 	switch a.Type {
 	case "pool":
 		c.validatePoolAlias(name, a, add)
 	case "direct":
 		c.validateDirectAlias(name, a, add)
+	case "ladder":
+		c.validateLadderAlias(name, a, add)
 	default:
-		add("alias %q: type must be \"pool\" or \"direct\" (got %q)", name, a.Type)
+		add("alias %q: type must be \"pool\", \"direct\" or \"ladder\" (got %q)", name, a.Type)
 	}
 	if a.Sticky.Enabled && (a.Sticky.TTLSec <= 0 || a.Sticky.Header == "") {
 		add("alias %q: sticky requires header and positive ttl_sec", name)
@@ -241,8 +277,8 @@ func (c *Config) validatePoolAlias(name string, a *Alias, add func(string, ...an
 			add("alias %q: pool[%d] references unknown model %q/%q", name, i, e.Provider, e.Model)
 			continue
 		}
-		if m.Paid() {
-			add("alias %q: pool entry %s is paid; pools must be zero-cost (use a direct alias with budget_guard_enforced)", name, key)
+		if m.Paid() && a.Budget == "" {
+			add("alias %q: pool entry %s is paid; zero-cost pools are required unless the alias binds a named budget_guard.budgets entry", name, key)
 		}
 	}
 	sort.SliceStable(a.Pool, func(i, j int) bool { return a.Pool[i].Priority < a.Pool[j].Priority })
@@ -254,11 +290,63 @@ func (c *Config) validateDirectAlias(name string, a *Alias, add func(string, ...
 		add("alias %q: references unknown provider %q", name, a.Provider)
 	} else if m := p.Models[a.Model]; m == nil {
 		add("alias %q: references unknown model %q/%q", name, a.Provider, a.Model)
-	} else if m.Paid() && !a.BudgetGuardEnforced {
-		add("alias %q: paid model %q/%q requires budget_guard_enforced: true", name, a.Provider, a.Model)
+	} else if m.Paid() && !a.BudgetGuardEnforced && a.Budget == "" {
+		add("alias %q: paid model %q/%q requires budget_guard_enforced: true or a named budget binding", name, a.Provider, a.Model)
 	}
 	if a.FallbackPolicy.EnabledFor(a.Type) {
 		add("alias %q: direct alias cannot enable fallback", name)
+	}
+}
+
+func (c *Config) validateLadderAlias(name string, a *Alias, add func(string, ...any)) {
+	if a.Provider != "" || a.Model != "" || len(a.Pool) > 0 {
+		add("alias %q: ladder must not define provider/model/pool", name)
+	}
+	if len(a.Tiers) < 2 {
+		add("alias %q: ladder requires at least two tiers", name)
+	}
+	seen := map[string]bool{}
+	for i, tier := range a.Tiers {
+		if seen[tier] {
+			add("alias %q: duplicate tier %q", name, tier)
+		}
+		seen[tier] = true
+		ta := c.Aliases[tier]
+		if ta == nil {
+			add("alias %q: tier[%d] references unknown alias %q", name, i, tier)
+			continue
+		}
+		if ta.Type != "pool" && ta.Type != "direct" {
+			add("alias %q: tier %q must be a pool or direct alias", name, tier)
+		}
+		if ta.ExplicitOnly {
+			add("alias %q: tier %q is explicit_only and cannot participate in a ladder", name, tier)
+		}
+		if ta.Type == "pool" && len(ta.Pool) > 0 {
+			hasPaid := false
+			for _, e := range ta.Pool {
+				if p := c.Providers[e.Provider]; p != nil {
+					if m := p.Models[e.Model]; m != nil && m.Paid() {
+						hasPaid = true
+						break
+					}
+				}
+			}
+			if hasPaid && ta.Budget == "" && !ta.BudgetGuardEnforced {
+				add("alias %q: paid tier %q must bind a named budget or enable budget_guard_enforced", name, tier)
+			}
+		}
+		if i == len(a.Tiers)-1 && ta.Budget != "" {
+			if b := c.BudgetGuard.Budgets[ta.Budget]; b != nil && !b.HardStopEnabled() {
+				add("alias %q: last tier budget %q must have hard_stop: true", name, ta.Budget)
+			}
+		}
+	}
+	allowed := map[string]bool{"pool_exhausted": true, "candidates_exhausted": true, "capability_gap": true, "context_gap": true, "client_error": true, "budget_exhausted": true}
+	for _, r := range a.EscalateOn {
+		if !allowed[r] || r == "client_error" || r == "budget_exhausted" {
+			add("alias %q: escalate_on contains unsupported reason %q (allowed: pool_exhausted, candidates_exhausted, capability_gap, context_gap)", name, r)
+		}
 	}
 }
 

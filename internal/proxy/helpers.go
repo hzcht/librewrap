@@ -248,7 +248,7 @@ func (s *Server) selectCandidates(st *serverState, aliasName string, alias *conf
 		if pinnedFound && pinned != "" && (cands[0].provider+"\x00"+cands[0].model) == pinned {
 			keepFirst = 1
 		}
-		s.sortBalanced(cands[keepFirst:], alias)
+		s.sortBalanced(cands[keepFirst:], alias, st.cfg)
 	}
 	cands = limitAttempts(cands, alias.FallbackPolicy)
 	return s.deprioritizeRecent429(cands, pinned != ""), cooldownStatus{}, false

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -31,7 +30,7 @@ func TestWatchConfigSkipsNoOpSaveWithDebounce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var logBuf bytes.Buffer
+	var logBuf lockedBuffer
 	logger := newLogger(cfg.Logging, &logBuf)
 	srv := proxy.New(cfg, guard, logger)
 	ctx, cancel := context.WithCancel(context.Background())

@@ -1,5 +1,7 @@
 package config
 
+import "librewrap/internal/budget"
+
 // Config is the root YAML document accepted by Load and Parse.
 type Config struct {
 	Version       string               `yaml:"version"`
@@ -73,11 +75,47 @@ type LoggingConfig struct {
 
 // BudgetGuardConfig controls pre-request reservation, caps and ledger storage.
 type BudgetGuardConfig struct {
-	Currency               string              `yaml:"currency"`
-	Limits                 BudgetLimits        `yaml:"limits"`
-	StoragePath            string              `yaml:"storage_path"`
-	OnLimitExceeded        LimitExceededConfig `yaml:"on_limit_exceeded"`
-	AssumedMaxOutputTokens int                 `yaml:"assumed_max_output_tokens"`
+	Currency               string                        `yaml:"currency"`
+	DayBoundary            string                        `yaml:"day_boundary"`
+	Limits                 BudgetLimits                  `yaml:"limits"`
+	Budgets                map[string]*NamedBudgetConfig `yaml:"budgets"`
+	StoragePath            string                        `yaml:"storage_path"`
+	OnLimitExceeded        LimitExceededConfig           `yaml:"on_limit_exceeded"`
+	AssumedMaxOutputTokens int                           `yaml:"assumed_max_output_tokens"`
+}
+
+// NamedBudgetConfig is one independently capped budget referenced by aliases.
+type NamedBudgetConfig struct {
+	DailyLimit   float64 `yaml:"daily_limit"`
+	MonthlyLimit float64 `yaml:"monthly_limit"`
+	HardStop     *bool   `yaml:"hard_stop"`
+	DayBoundary  string  `yaml:"day_boundary"`
+}
+
+// HardStopEnabled reports whether the budget refuses requests at its cap; it defaults on.
+func (b NamedBudgetConfig) HardStopEnabled() bool {
+	return b.HardStop == nil || *b.HardStop
+}
+
+// BudgetConfigs converts named budgets into Budget Guard options.
+func (bg BudgetGuardConfig) BudgetConfigs() map[string]budget.BudgetConfig {
+	out := make(map[string]budget.BudgetConfig, len(bg.Budgets))
+	for name, b := range bg.Budgets {
+		if b == nil {
+			continue
+		}
+		boundary := b.DayBoundary
+		if boundary == "" {
+			boundary = bg.DayBoundary
+		}
+		out[name] = budget.BudgetConfig{
+			DailyLimit:   b.DailyLimit,
+			MonthlyLimit: b.MonthlyLimit,
+			DayBoundary:  boundary,
+			HardStop:     b.HardStopEnabled(),
+		}
+	}
+	return out
 }
 
 // BudgetLimits holds caps; zero disables the corresponding limit.
@@ -146,12 +184,20 @@ func (p *Provider) EffectiveAPIKeys() []string {
 
 // Model maps a local model name to an upstream id, its prices and capabilities.
 type Model struct {
-	UpstreamName    string  `yaml:"upstream_name"`
-	CostPer1MInput  float64 `yaml:"cost_per_1m_input"`
-	CostPer1MOutput float64 `yaml:"cost_per_1m_output"`
-	ContextWindow   int     `yaml:"context_window"`
-	MaxOutputTokens int     `yaml:"max_output_tokens"`
-	SupportsTools   *bool   `yaml:"supports_tools"`
+	UpstreamName          string            `yaml:"upstream_name"`
+	CostPer1MInput        float64           `yaml:"cost_per_1m_input"`
+	CostPer1MOutput       float64           `yaml:"cost_per_1m_output"`
+	ContextWindow         int               `yaml:"context_window"`
+	MaxOutputTokens       int               `yaml:"max_output_tokens"`
+	SupportsTools         *bool             `yaml:"supports_tools"`
+	SupportsStreamOptions *bool             `yaml:"supports_stream_options"`
+	StreamIdleTimeoutSec  int               `yaml:"stream_idle_timeout_sec"`
+	ParamDialect          map[string]string `yaml:"param_dialect"`
+}
+
+// StreamOptionsSupported reports whether stream_options.include_usage may be injected; defaults on.
+func (m *Model) StreamOptionsSupported() bool {
+	return m.SupportsStreamOptions == nil || *m.SupportsStreamOptions
 }
 
 // Paid reports whether either token price is non-zero.
@@ -166,16 +212,23 @@ func (m *Model) ToolsSupported() bool {
 
 // Alias is a client-facing model name resolved to a direct route or a pool.
 type Alias struct {
-	Type                string         `yaml:"type"`
-	Strategy            string         `yaml:"strategy"`
-	Provider            string         `yaml:"provider"`
-	Model               string         `yaml:"model"`
-	BudgetGuardEnforced bool           `yaml:"budget_guard_enforced"`
-	ContextWindow       int            `yaml:"context_window"`
-	MaxOutputTokens     int            `yaml:"max_output_tokens"`
-	Sticky              StickyConfig   `yaml:"sticky"`
-	Pool                []PoolEntry    `yaml:"pool"`
-	FallbackPolicy      FallbackPolicy `yaml:"fallback_policy"`
+	Type                    string         `yaml:"type"`
+	Strategy                string         `yaml:"strategy"`
+	Provider                string         `yaml:"provider"`
+	Model                   string         `yaml:"model"`
+	BudgetGuardEnforced     bool           `yaml:"budget_guard_enforced"`
+	Budget                  string         `yaml:"budget"`
+	ExplicitOnly            bool           `yaml:"explicit_only"`
+	ReserveMaxOutputTokens  int            `yaml:"reserve_max_output_tokens"`
+	ContextWindow           int            `yaml:"context_window"`
+	MaxOutputTokens         int            `yaml:"max_output_tokens"`
+	Sticky                  StickyConfig   `yaml:"sticky"`
+	Pool                    []PoolEntry    `yaml:"pool"`
+	Tiers                   []string       `yaml:"tiers"`
+	EscalateOn              []string       `yaml:"escalate_on"`
+	EscalationMinReserveSec int            `yaml:"escalation_min_reserve_sec"`
+	RestickAfterEscalation  bool           `yaml:"restick_after_escalation"`
+	FallbackPolicy          FallbackPolicy `yaml:"fallback_policy"`
 }
 
 // PoolEntry is one provider/model candidate in a pool, ordered by priority.

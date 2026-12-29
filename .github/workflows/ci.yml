@@ -1,0 +1,68 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            race: true
+          - os: windows-latest
+            race: false
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install pinned tools
+        shell: bash
+        run: |
+          go install mvdan.cc/gofumpt@v0.12.0
+          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
+          go install github.com/securego/gosec/v2/cmd/gosec@v2.30.0
+          go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          go install github.com/gitleaks/gitleaks/v8@v8.30.1
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: Format
+        shell: bash
+        run: |
+          test -z "$(gofumpt -l .)"
+      - name: Build and vet
+        shell: bash
+        run: |
+          go build ./...
+          go vet ./...
+          go mod verify
+      - name: Test
+        shell: bash
+        run: |
+          if [ "${{ matrix.race }}" = "true" ]; then
+            go test -race ./... -count=1
+          else
+            go test ./... -count=1
+          fi
+      - name: Lint and security
+        shell: bash
+        run: |
+          golangci-lint run ./...
+          gosec -quiet ./...
+          govulncheck ./...
+      - name: Secret scan
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          gitleaks detect --source . --no-banner --redact --exit-code 1

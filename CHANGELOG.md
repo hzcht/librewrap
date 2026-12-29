@@ -5,6 +5,47 @@ versions track `buildVersion` in `cmd/librewrap/main.go`.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-29
+
+### Added
+
+- Named budgets: `budget_guard.budgets.<name>` with `daily_limit`,
+  `monthly_limit`, `hard_stop` and `day_boundary` (`local`/`utc`); aliases bind
+  one via `budget: <name>`. Ledger v2 stores per-budget day/month spend and
+  durable `pending` reservations (fsync + atomic rename, fail-closed on write
+  error) with startup reconciliation (`first_byte` commits the estimate, other
+  pending entries are released).
+- Ladder aliases (`type: ladder`): ordered `tiers`, `escalate_on` (default
+  `pool_exhausted`, `candidates_exhausted`, `capability_gap`, `context_gap`),
+  `escalation_min_reserve_sec` deadline guard and `restick_after_escalation`;
+  pre-first-byte escalation only; `premium` stays `explicit_only`; client errors
+  never escalate; budget denial returns 402 `budget_exhausted` and stops.
+- `librewrap/cheap` paid flash pool (`qwen3.7-flash`, `deepseek-flash`) under the
+  `cheap` budget (30 RUB/day, 600 RUB/month) and `librewrap/auto` ladder
+  (`free → cheap`) in `config.example.yaml` and local config.
+- `/stats.named_budgets` with live spend/limits/reservations for each named budget;
+  `librewrap quotas` prints them from the running server.
+- Per-model `stream_idle_timeout_sec`, `supports_stream_options` and opt-in
+  `param_dialect` (`max_tokens` → `max_completion_tokens`).
+- Structured response headers: `X-Librewrap-Tier`, `X-Librewrap-Escalated`,
+  `X-Librewrap-Escalation-Reason`, `X-Librewrap-Next-Reset`,
+  `X-Librewrap-Budget-Remaining`.
+- CLI: `estimate --file request.json [--alias name]`, `quotas`, `savings`,
+  `serve` alias; `doctor` warns when the OpenCode default model bypasses
+  librewrap.
+- Scarcity-aware `balanced` ordering by remaining quota fraction; passive
+  `X-RateLimit-Remaining/Reset` hints on successful responses in
+  `/stats.provider_usage`.
+- GitHub Actions CI (ubuntu `-race`, windows build, gofumpt, vet, test,
+  golangci-lint, gosec, govulncheck, gitleaks).
+
+### Changed
+
+- Paid models may appear in a pool only when the alias binds a named budget;
+  zero-cost pools without a budget still reject paid entries.
+- `config.example.yaml`, README (English/Russian) repositioned around continuity
+  and budget control; README diagrams updated for the ladder and named budgets.
+
 ## [0.7.0] - 2026-12-29
 
 ### Added

@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -70,7 +69,7 @@ func TestServeReloadShutdown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var logBuf bytes.Buffer
+	var logBuf lockedBuffer
 	logger := newLogger(cfg.Logging, &logBuf)
 	resCh := make(chan error, 1)
 	go func() {
@@ -180,14 +179,11 @@ func TestServeFlushesStateOnShutdown(t *testing.T) {
 }
 
 func TestServeListenError(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = ln.Close() }()
+	// Invalid port: fails deterministically on every OS (Go 1.27 Linux may
+	// allow a second bind on a busy port via SO_REUSEPORT).
 	dir := t.TempDir()
 	cfg := &config.Config{
-		Server:    config.ServerConfig{Listen: ln.Addr().String()},
+		Server:    config.ServerConfig{Listen: "127.0.0.1:99999"},
 		Providers: map[string]*config.Provider{},
 		Aliases:   map[string]*config.Alias{},
 		Logging:   config.LoggingConfig{Level: "error", Format: "json"},
@@ -198,7 +194,7 @@ func TestServeListenError(t *testing.T) {
 	}
 	err = serve(cfg, guard, newLogger(cfg.Logging, &bytes.Buffer{}), cliOptions{}, &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "listen") {
-		t.Fatalf("serve on busy port = %v", err)
+		t.Fatalf("serve on invalid listen address = %v", err)
 	}
 }
 
@@ -220,7 +216,7 @@ func TestWatchConfigReload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var logBuf bytes.Buffer
+	var logBuf lockedBuffer
 	logger := newLogger(cfg.Logging, &logBuf)
 	srv := proxy.New(cfg, guard, logger)
 

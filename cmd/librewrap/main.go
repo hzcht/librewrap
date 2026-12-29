@@ -32,21 +32,23 @@ const (
 )
 
 // buildVersion is surfaced through /healthz and /stats; override with -ldflags.
-var buildVersion = "0.7.0"
+var buildVersion = "0.8.0"
 
 type cliOptions struct {
-	command     string // "", "probe", "doctor", "opencode-config", "stop", "restart"
-	configPath  string
-	envPath     string
-	pidFile     string
-	logFile     string
-	dryRun      bool
-	stats       bool
-	probeJSON   bool
-	probeTools  bool
-	probeStream bool
-	doctorJSON  bool
-	force       bool
+	command       string // "", "serve", "probe", "doctor", "opencode-config", "stop", "restart", "estimate", "quotas", "savings"
+	configPath    string
+	envPath       string
+	pidFile       string
+	logFile       string
+	dryRun        bool
+	stats         bool
+	probeJSON     bool
+	probeTools    bool
+	probeStream   bool
+	doctorJSON    bool
+	force         bool
+	estimateFile  string
+	estimateAlias string
 }
 
 func main() {
@@ -87,6 +89,12 @@ func runWithOutput(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	switch opts.command {
+	case "estimate":
+		return runEstimate(stdout, cfg, opts.estimateFile, opts.estimateAlias)
+	case "quotas":
+		return runQuotas(stdout, cfg)
+	case "savings":
+		return runSavings(stdout, cfg)
 	case "probe":
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
@@ -95,6 +103,8 @@ func runWithOutput(args []string, stdout, stderr io.Writer) error {
 		return writeOpencodeConfig(stdout, cfg)
 	}
 	guard, err := budget.New(budget.Options{
+		DayBoundary:  cfg.BudgetGuard.DayBoundary,
+		Budgets:      cfg.BudgetGuard.BudgetConfigs(),
 		StoragePath:  cfg.BudgetGuard.StoragePath,
 		Currency:     cfg.BudgetGuard.Currency,
 		DailyLimit:   cfg.BudgetGuard.Limits.Daily,
@@ -127,6 +137,24 @@ func parseFlags(args []string) (cliOptions, error) {
 			return parseStopFlags(args[1:])
 		case "restart":
 			return parseRestartFlags(args[1:])
+		case "estimate":
+			return parseEstimateFlags(args[1:])
+		case "quotas":
+			return parseSimpleFlags("quotas", args[1:])
+		case "savings":
+			return parseSimpleFlags("savings", args[1:])
+		case "serve":
+			fs := flag.NewFlagSet("librewrap serve", flag.ContinueOnError)
+			var opts cliOptions
+			opts.command = "serve"
+			bindConfigFlags(fs, &opts)
+			fs.StringVar(&opts.pidFile, "pid-file", "", "override server.pid_file path")
+			fs.BoolVar(&opts.dryRun, "dry-run", false, "validate config and environment, then exit")
+			fs.BoolVar(&opts.stats, "stats", false, "print budget ledger status as JSON and exit")
+			if err := fs.Parse(args[1:]); err != nil {
+				return cliOptions{}, err
+			}
+			return opts, nil
 		}
 	}
 	fs := flag.NewFlagSet("librewrap", flag.ContinueOnError)
@@ -135,6 +163,28 @@ func parseFlags(args []string) (cliOptions, error) {
 	fs.StringVar(&opts.pidFile, "pid-file", "", "override server.pid_file path")
 	fs.BoolVar(&opts.dryRun, "dry-run", false, "validate config and environment, then exit")
 	fs.BoolVar(&opts.stats, "stats", false, "print budget ledger status as JSON and exit")
+	if err := fs.Parse(args); err != nil {
+		return cliOptions{}, err
+	}
+	return opts, nil
+}
+
+func parseEstimateFlags(args []string) (cliOptions, error) {
+	fs := flag.NewFlagSet("librewrap estimate", flag.ContinueOnError)
+	opts := cliOptions{command: "estimate"}
+	bindConfigFlags(fs, &opts)
+	fs.StringVar(&opts.estimateFile, "file", "", "request JSON file to estimate")
+	fs.StringVar(&opts.estimateAlias, "alias", "", "alias name (default: all aliases)")
+	if err := fs.Parse(args); err != nil {
+		return cliOptions{}, err
+	}
+	return opts, nil
+}
+
+func parseSimpleFlags(name string, args []string) (cliOptions, error) {
+	fs := flag.NewFlagSet("librewrap "+name, flag.ContinueOnError)
+	opts := cliOptions{command: name}
+	bindConfigFlags(fs, &opts)
 	if err := fs.Parse(args); err != nil {
 		return cliOptions{}, err
 	}

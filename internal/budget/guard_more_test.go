@@ -82,10 +82,11 @@ func TestCommitClampsNegativeInputsAndReportsPersistErrors(t *testing.T) {
 	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	broken, err := New(Options{StoragePath: filepath.Join(blocker, "usage.json"), Currency: "RUB", DailyLimit: 10})
+	broken, err := New(Options{StoragePath: filepath.Join(t.TempDir(), "usage.json"), Currency: "RUB", DailyLimit: 10})
 	if err != nil {
 		t.Fatalf("New before persist error: %v", err)
 	}
+	broken.path = filepath.Join(blocker, "usage.json")
 	if !broken.Reserve(1) {
 		t.Fatal("reserve failed")
 	}

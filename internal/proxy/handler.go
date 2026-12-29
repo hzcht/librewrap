@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"librewrap/internal/config"
@@ -22,6 +23,7 @@ type chatPlan struct {
 	inputEstimate int
 	maxOutput     int
 	reserved      float64
+	budget        string
 	req           map[string]any
 }
 
@@ -58,12 +60,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	plan, ok := s.planChat(st, w, r, req, rawBody, logger, start, requestID)
-	if !ok {
-		return
-	}
-	res := s.attemptCandidates(st, r.Context(), w, req, plan.aliasName, plan.alias, plan.candidates, plan.stream, plan.reserved, start, requestID, logger)
-	s.finishChat(st, logger, start, requestID, plan, res)
+	s.dispatchChat(st, w, r, req, rawBody, logger, start, requestID)
 }
 
 // preflightFail logs and records every early chat exit so no rejection is silent.
@@ -127,6 +124,7 @@ func (s *Server) planChat(st *serverState, w http.ResponseWriter, r *http.Reques
 		}
 		if cooling.retryAfterSec > 0 {
 			fail.retryAfter = strconv.Itoa(cooling.retryAfterSec)
+			setNextResetHeader(w, cooling.retryAfterSec)
 		}
 		res := writeExhausted(w, modelName, cooling.saw429, fail, 0)
 		s.preflightFail(logger, start, requestID, modelName, res.errorCode, res.status, candidate{}, 0)
@@ -144,6 +142,7 @@ func (s *Server) planChat(st *serverState, w http.ResponseWriter, r *http.Reques
 		s.preflightFail(logger, start, requestID, modelName, capErr, http.StatusBadRequest, candidate{}, 0)
 		return chatPlan{}, false
 	}
+	w.Header().Set("X-Librewrap-Tier", tierLabel(alias))
 	plan := chatPlan{
 		aliasName:     modelName,
 		alias:         alias,
@@ -153,38 +152,115 @@ func (s *Server) planChat(st *serverState, w http.ResponseWriter, r *http.Reques
 		inputEstimate: estimateInputTokens(rawBody),
 		maxOutput:     requestMaxOutputTokens(req, st.cfg.BudgetGuard.AssumedMaxOutputTokens),
 	}
-	reserved, ok := s.reserveBudget(st, w, alias, cands, plan.inputEstimate, plan.maxOutput)
+	reserved, budgetName, ok := s.reserveBudget(st, w, alias, cands, plan.inputEstimate, req, requestID)
 	if !ok {
 		lim := st.cfg.BudgetGuard.OnLimitExceeded
-		s.preflightFail(logger, start, requestID, modelName, "payment_required", lim.HTTPStatus, candidate{}, 0)
+		code := "payment_required"
+		if alias.Budget != "" {
+			code = "budget_exhausted"
+		}
+		s.preflightFail(logger, start, requestID, modelName, code, lim.HTTPStatus, candidate{}, 0)
 		return chatPlan{}, false
 	}
 	plan.reserved = reserved
+	plan.budget = budgetName
 	plan.req = req
 	return plan, true
 }
 
-func (s *Server) reserveBudget(st *serverState, w http.ResponseWriter, alias *config.Alias, cands []candidate, inputEstimate, maxOutput int) (float64, bool) {
-	if !alias.BudgetGuardEnforced {
-		return 0, true
+func (s *Server) reserveBudget(st *serverState, w http.ResponseWriter, alias *config.Alias, cands []candidate, inputEstimate int, req map[string]any, requestID string) (float64, string, bool) {
+	if alias.Budget != "" {
+		est := reserveEstimate(st, alias, cands, inputEstimate, req)
+		if est <= 0 {
+			return 0, alias.Budget, true
+		}
+		ok, err := s.guard.ReserveNamed(alias.Budget, requestID, est)
+		if err != nil {
+			s.log.Error("budget reserve failed", "op", "chat", "request_id", requestID, "budget", alias.Budget, "err", err)
+		}
+		if !ok {
+			lim := st.cfg.BudgetGuard.OnLimitExceeded
+			msg := fmt.Sprintf("Budget %q: daily/monthly limit reached. Switch to a lower tier or wait for reset.", alias.Budget)
+			if lim.Message != "" && !strings.Contains(lim.Message, "Budget Guard") {
+				msg = lim.Message
+			}
+			writeAPIError(w, lim.HTTPStatus, lim.ErrorType, "budget_exhausted", msg)
+			return 0, alias.Budget, false
+		}
+		if rem, limited := s.guard.RemainingNamed(alias.Budget); limited {
+			w.Header().Set("X-Librewrap-Budget-Remaining", strconv.FormatFloat(rem, 'f', 2, 64))
+		}
+		return est, alias.Budget, true
 	}
-	first := cands[0]
-	mdl := st.cfg.Providers[first.provider].Models[first.model]
-	est := costOf(mdl, inputEstimate, maxOutput)
+	if !alias.BudgetGuardEnforced {
+		return 0, "", true
+	}
+	est := reserveEstimate(st, alias, cands, inputEstimate, req)
 	if est <= 0 {
-		return 0, true
+		return 0, "", true
 	}
 	if !s.guard.Reserve(est) {
 		lim := st.cfg.BudgetGuard.OnLimitExceeded
 		writeAPIError(w, lim.HTTPStatus, lim.ErrorType, "payment_required", lim.Message)
-		return 0, false
+		return 0, "", false
 	}
-	return est, true
+	return est, "", true
+}
+
+func reserveEstimate(st *serverState, alias *config.Alias, cands []candidate, inputEstimate int, req map[string]any) float64 {
+	assumed := st.cfg.BudgetGuard.AssumedMaxOutputTokens
+	var best float64
+	for _, c := range cands {
+		prov := st.cfg.Providers[c.provider]
+		if prov == nil {
+			continue
+		}
+		mdl := prov.Models[c.model]
+		if mdl == nil {
+			continue
+		}
+		out := requestMaxOutputTokens(req, reserveOutputCap(mdl, alias, assumed))
+		if est := costOf(mdl, inputEstimate, out); est > best {
+			best = est
+		}
+	}
+	return best
+}
+
+func reserveOutputCap(mdl *config.Model, alias *config.Alias, assumed int) int {
+	cap := assumed
+	if alias != nil && alias.ReserveMaxOutputTokens > 0 && alias.ReserveMaxOutputTokens < cap {
+		cap = alias.ReserveMaxOutputTokens
+	}
+	if mdl != nil && mdl.MaxOutputTokens > 0 && mdl.MaxOutputTokens < cap {
+		cap = mdl.MaxOutputTokens
+	}
+	return cap
+}
+
+func tierLabel(alias *config.Alias) string {
+	if alias == nil {
+		return "unknown"
+	}
+	if alias.Budget != "" {
+		return alias.Budget
+	}
+	switch alias.Type {
+	case "ladder":
+		return "auto"
+	case "direct":
+		if p := alias.Provider; p != "" {
+			return "direct"
+		}
+		return "direct"
+	default:
+		return "free"
+	}
 }
 
 func (s *Server) finishChat(st *serverState, logger *slog.Logger, start time.Time, requestID string, plan chatPlan, res attemptResult) {
 	if !res.success {
-		s.commitBudget(plan.reserved, 0, logger)
+		s.commitChatBudget(plan, requestID, 0, logger)
 		s.recordOutcome(st, start, requestID, plan, res, 0, 0, 0)
 		s.logRequest(st, logger, start, requestLog{
 			requestID: requestID, alias: plan.aliasName, stream: plan.stream,
@@ -198,12 +274,12 @@ func (s *Server) finishChat(st *serverState, logger *slog.Logger, start time.Tim
 	mdl := prov.Models[res.chosen.model]
 	promptToks, completionToks := resolveTokens(res, plan.inputEstimate)
 	actual := actualCost(prov, res, mdl, promptToks, completionToks)
-	s.commitBudget(plan.reserved, actual, logger)
+	s.commitChatBudget(plan, requestID, actual, logger)
 	s.recordOutcome(st, start, requestID, plan, res, promptToks, completionToks, actual)
 	s.stats.recordProviderUsage(res.chosen.provider, promptToks, completionToks, actual)
 	s.stats.recordProviderTTFT(res.chosen.provider, res.ttftMS)
 
-	if plan.alias.Type == "pool" && res.usage != nil && res.usage.Cost != nil && *res.usage.Cost > 0 {
+	if plan.alias.Type == "pool" && mdl != nil && !mdl.Paid() && res.usage != nil && res.usage.Cost != nil && *res.usage.Cost > 0 {
 		amount := *res.usage.Cost
 		s.stats.recordUnexpectedCost(plan.aliasName, res.chosen.provider, amount)
 		logger.Warn("unexpected cost on zero-cost pool model", "request_id", requestID,
@@ -248,11 +324,17 @@ func (s *Server) recordOutcome(st *serverState, start time.Time, requestID strin
 	})
 }
 
-func (s *Server) commitBudget(reserved, actual float64, logger *slog.Logger) {
-	if reserved == 0 && actual == 0 {
+func (s *Server) commitChatBudget(plan chatPlan, requestID string, actual float64, logger *slog.Logger) {
+	if plan.budget != "" {
+		if err := s.guard.CommitNamed(plan.budget, requestID, plan.reserved, actual); err != nil {
+			logger.Error("budget commit failed", "budget", plan.budget, "err", err)
+		}
 		return
 	}
-	if err := s.guard.Commit(reserved, actual); err != nil {
+	if plan.reserved == 0 && actual == 0 {
+		return
+	}
+	if err := s.guard.Commit(plan.reserved, actual); err != nil {
 		logger.Error("budget commit failed", "err", err)
 	}
 }
