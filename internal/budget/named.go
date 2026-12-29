@@ -233,11 +233,9 @@ func (g *Guard) reconcilePendingLocked() error {
 		return nil
 	}
 	now := g.now()
-	changed := false
 	for id, p := range g.ledger.Pending {
 		if p == nil {
 			delete(g.ledger.Pending, id)
-			changed = true
 			continue
 		}
 		b, ok := g.budgets[p.Budget]
@@ -250,12 +248,8 @@ func (g *Guard) reconcilePendingLocked() error {
 			g.ledger.UpdatedAt = now.UTC().Format(time.RFC3339)
 		}
 		delete(g.ledger.Pending, id)
-		changed = true
 	}
 	g.reservedBy = map[string]float64{}
-	if !changed {
-		return nil
-	}
 	g.ledger.Version = 2
 	return g.persistLocked()
 }

@@ -319,15 +319,16 @@ func (s *Server) noteStreamBreak(alias *config.Alias, cand candidate, class stri
 }
 
 // Handler returns the HTTP routes: /healthz, /v1/models, /v1/chat/completions,
-// /stats, /admin/reload and /admin/shutdown. Client auth is applied to all
-// routes except /healthz when server.api_key is set; admin and /stats also
-// require loopback when no key is set.
+// /stats, /metrics, /admin/reload and /admin/shutdown. Client auth is applied to
+// all routes except /healthz when server.api_key is set; admin, /stats and
+// /metrics also require loopback when no key is set.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.handleHealth)
 	mux.HandleFunc("GET /v1/models", s.handleModels)
 	mux.HandleFunc("POST /v1/chat/completions", s.handleChat)
 	mux.HandleFunc("GET /stats", s.handleStats)
+	mux.HandleFunc("GET /metrics", s.handleMetrics)
 	mux.HandleFunc("POST /admin/reload", s.handleAdminReload)
 	mux.HandleFunc("POST /admin/shutdown", s.handleAdminShutdown)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -648,8 +649,9 @@ func (s *Server) pickKey(provider string, keys []string) (int, string, bool) {
 
 func (s *Server) coolKey(provider string, idx int, delay time.Duration) {
 	s.keysMu.Lock()
-	defer s.keysMu.Unlock()
 	s.keyCooldown[keySlot(provider, idx)] = time.Now().Add(delay)
+	s.keysMu.Unlock()
+	s.markStateDirty()
 }
 
 func (s *Server) healthyKeyCount(provider string, total int) int {

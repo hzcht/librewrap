@@ -5,6 +5,29 @@ versions track `buildVersion` in `cmd/librewrap/main.go`.
 
 ## [Unreleased]
 
+### Added
+
+- `GET /metrics` Prometheus text endpoint: build/uptime info, alias and provider
+  request/error/attempt/token/cost/TTFT counters, provider key pools, active
+  candidate/provider cooldowns, proactive provider quotas, and global/named budget
+  spend/reserved/limits. Same loopback-or-bearer access rule as `/stats`.
+- `server.state_file` now also persists key-index cooldown expiries (provider, index
+  and until only; never key values or hashes), so multi-key providers keep skipping
+  a cooled key across restart.
+- `librewrap init --opencode [--opencode-path path] [--dry-run]`: merges
+  `providers.librewrap` and a librewrap default model into JSONC OpenCode config
+  while preserving comments/unrelated keys, creates a timestamped backup on change,
+  is idempotent, and never embeds config secrets. Adds offset-preserving
+  `internal/jsonc` parser shared with `doctor` comment stripping.
+
+### Changed
+
+- Ledger v2 writes compact JSON (same schema) instead of indented JSON, reducing
+  reservation/commit write size.
+- CI runs `deadcode ./...` and uploads Linux coverage artifacts; `internal/budget`
+  has expanded edge-case tests (95% statement coverage) and benchmarks.
+- Startup pending reconciliation drops a redundant change-tracking branch.
+
 ## [0.8.0] - 2026-12-29
 
 ### Added

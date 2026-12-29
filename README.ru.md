@@ -86,6 +86,7 @@ go run ./cmd/librewrap --config config.yaml --env-file .env
 | `librewrap probe [--tools] [--stream] [--json]` | Проверка бесплатных моделей; платные не вызываются |
 | `librewrap doctor [--json]` | Проверка конфигурации, провайдеров, бюджета, OpenCode и обхода через модель по умолчанию |
 | `librewrap opencode-config` | Вывод блока `providers.librewrap` для `opencode.jsonc` |
+| `librewrap init --opencode [--opencode-path path] [--dry-run]` | Объединить `providers.librewrap` и модель по умолчанию с `opencode.jsonc` (комментарии сохраняются, создаётся бэкап) |
 | `librewrap estimate --file request.json [--alias librewrap/auto]` | Оценка стоимости по алиасу/тиру без вызова провайдера |
 | `librewrap quotas` | Окна квот провайдеров, cooldown и именованные бюджеты из `/stats` |
 | `librewrap savings` | Оценка экономии по токенам, обслуженным бесплатно |
@@ -93,13 +94,16 @@ go run ./cmd/librewrap --config config.yaml --env-file .env
 
 ## Подключение OpenCode
 
-Выполните `librewrap opencode-config` и добавьте блок `providers.librewrap` в
-`~/.config/opencode/opencode.jsonc`. Укажите модель по умолчанию из librewrap
-(`librewrap/auto`, `librewrap/free`, ...): `doctor` предупреждает, если дефолтная
-модель идёт мимо librewrap и Budget Guard. После изменения конфигурации
-перезапустите OpenCode: работающие процессы держат старый список провайдеров. Не
-используйте один и тот же статический `X-Session-ID` для всех сессий: привязка
-берётся из `sticky.header`, полей запроса или отпечатка диалога.
+Выполните `librewrap init --opencode`, чтобы влить `providers.librewrap` в
+`~/.config/opencode/opencode.jsonc` (или путь из `--opencode-path`) с сохранением
+комментариев и чужих ключей; команда заменяет дефолтную модель, идущую мимо
+librewrap, на алиас librewrap (предпочитая `librewrap/auto`), создаёт бэкап с
+меткой времени при изменении и поддерживает `--dry-run`. `librewrap opencode-config`
+по-прежнему печатает блок провайдера для ручной настройки. `doctor` предупреждает,
+если модель по умолчанию идёт мимо librewrap и Budget Guard. После изменения
+конфигурации перезапустите OpenCode: работающие процессы держат старый список
+провайдеров. Не используйте один и тот же статический `X-Session-ID` для всех
+сессий: привязка берётся из `sticky.header`, полей запроса или отпечатка диалога.
 
 ## Поведение
 
@@ -136,8 +140,9 @@ go run ./cmd/librewrap --config config.yaml --env-file .env
 - **Sticky, reload, state.** Ключ привязки: заголовок → `prompt_cache_key`/`user`
   → `metadata.session_id`/`conversation_id` → отпечаток диалога → хэш клиента.
   `watch_config`/`/admin/reload` атомарно меняют конфигурацию; необязательный
-  `server.state_file` хранит cooldown, окна квот и счётчики нагрузки (без ключей,
-  промптов и sticky-хэшей).
+  `server.state_file` хранит cooldown кандидатов/провайдеров, сроки cooldown
+  отдельных ключей, окна квот и счётчики нагрузки (без ключей, промптов и
+  sticky-хэшей).
 
 ## HTTP API
 
@@ -147,6 +152,7 @@ go run ./cmd/librewrap --config config.yaml --env-file .env
 | `GET /v1/models` | Алиасы с `context_length` и `max_output_tokens` |
 | `POST /v1/chat/completions` | Прозрачная передача JSON; поддерживается SSE |
 | `GET /stats` | Счётчики, cooldown, именованные бюджеты, лимиты и rate-hints провайдеров, последние 50 запросов |
+| `GET /metrics` | Метрики Prometheus: счётчики, cooldown, пулы ключей, бюджеты и квоты провайдеров; доступ как у `/stats` (loopback или bearer) |
 | `POST /admin/reload` / `POST /admin/shutdown` | Горячая перезагрузка или корректная остановка; loopback или bearer |
 
 Ошибки возвращаются в формате ошибок OpenAI API
@@ -166,7 +172,8 @@ go run ./cmd/librewrap --config config.yaml --env-file .env
   ручной снимок с проверкой через `probe`, а не живое автообнаружение.
 - После первого байта ошибки потока провайдера доходят до клиента (~1% обрывов
   не по вине клиента в наблюдаемых логах; большая часть записей — отмена клиентом).
-- Sticky-пины и cooldown отдельных ключей живут в памяти и сбрасываются при рестарте.
+- Sticky-пины живут в памяти и сбрасываются при рестарте; cooldown отдельных
+  ключей сохраняется только при заданном `server.state_file`.
 - Старые алиасы с `budget_guard_enforced: true` без именованного бюджета держат
   резерв в памяти (не переживает краш); для платных тиров используйте именованные
   бюджеты.

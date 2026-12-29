@@ -35,7 +35,7 @@ const (
 var buildVersion = "0.8.0"
 
 type cliOptions struct {
-	command       string // "", "serve", "probe", "doctor", "opencode-config", "stop", "restart", "estimate", "quotas", "savings"
+	command       string // "", "serve", "probe", "doctor", "opencode-config", "init", "stop", "restart", "estimate", "quotas", "savings"
 	configPath    string
 	envPath       string
 	pidFile       string
@@ -49,6 +49,8 @@ type cliOptions struct {
 	force         bool
 	estimateFile  string
 	estimateAlias string
+	initOpencode  bool
+	opencodePath  string
 }
 
 func main() {
@@ -101,6 +103,11 @@ func runWithOutput(args []string, stdout, stderr io.Writer) error {
 		return runProbeWithOptions(ctx, cfg, probe.Options{Tools: opts.probeTools, Stream: opts.probeStream}, opts.probeJSON, stdout)
 	case "opencode-config":
 		return writeOpencodeConfig(stdout, cfg)
+	case "init":
+		if !opts.initOpencode {
+			return errors.New("init requires --opencode")
+		}
+		return runInitOpencode(stdout, cfg, opts.opencodePath, opts.dryRun)
 	}
 	guard, err := budget.New(budget.Options{
 		DayBoundary:  cfg.BudgetGuard.DayBoundary,
@@ -133,6 +140,8 @@ func parseFlags(args []string) (cliOptions, error) {
 			return parseDoctorFlags(args[1:])
 		case "opencode-config":
 			return parseOpencodeConfigFlags(args[1:])
+		case "init":
+			return parseInitFlags(args[1:])
 		case "stop":
 			return parseStopFlags(args[1:])
 		case "restart":
@@ -219,6 +228,19 @@ func parseOpencodeConfigFlags(args []string) (cliOptions, error) {
 	fs := flag.NewFlagSet("librewrap opencode-config", flag.ContinueOnError)
 	opts := cliOptions{command: "opencode-config"}
 	bindConfigFlags(fs, &opts)
+	if err := fs.Parse(args); err != nil {
+		return cliOptions{}, err
+	}
+	return opts, nil
+}
+
+func parseInitFlags(args []string) (cliOptions, error) {
+	fs := flag.NewFlagSet("librewrap init", flag.ContinueOnError)
+	opts := cliOptions{command: "init"}
+	bindConfigFlags(fs, &opts)
+	fs.BoolVar(&opts.initOpencode, "opencode", false, "merge providers.librewrap and default model into OpenCode config")
+	fs.StringVar(&opts.opencodePath, "opencode-path", "", "path to opencode.jsonc (default ~/.config/opencode/opencode.jsonc)")
+	fs.BoolVar(&opts.dryRun, "dry-run", false, "print merged OpenCode config without writing")
 	if err := fs.Parse(args); err != nil {
 		return cliOptions{}, err
 	}

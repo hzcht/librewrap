@@ -39,6 +39,8 @@
 // hints, recent_requests ring, unexpected_cost,
 // bad_tool_json, quota_exhausted, stream_breaks, provider_keys); it is
 // loopback-only unless server.api_key is set and never mutates state.
+// GET /metrics exposes the same snapshot (plus guard/cooldown state) as
+// Prometheus text under the same access rule.
 // REQ-PROXY-008: tools/context capability filtering and failover_deadline_sec
 // bound candidate selection; max_in_flight caps per-provider concurrency;
 // multi-key providers rotate keys and cool only the failing key index.
@@ -54,8 +56,9 @@
 // and changed top-level sections are logged; POST /admin/shutdown triggers
 // graceful stop. Both share the /stats access rule.
 // REQ-PROXY-011: optional server.state_file persists non-secret operational state
-// (balanced load counters, proactive quota windows, active cooldowns, stream-break
-// timestamps) via atomic replace on a 30s dirty loop and shutdown; New restores it
-// while dropping expired entries and ignoring corrupt files; no keys/bodies/sticky
-// hashes are written; state_file changes require restart.
+// (balanced load counters, proactive quota windows, active candidate/provider
+// cooldowns, key-index cooldown expiries, stream-break timestamps) via atomic
+// replace on a 30s dirty loop and shutdown; New restores it while dropping expired
+// entries and ignoring corrupt files; no keys/bodies/sticky hashes are written;
+// state_file changes require restart.
 package proxy

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -170,6 +171,89 @@ aliases:
 	}
 }
 
+func TestPersistedKeyCooldownSurvivesRestart(t *testing.T) {
+	dir := t.TempDir()
+	statePath := filepath.Join(dir, "state.json")
+	t.Setenv("MULTI_K1", "key-one")
+	t.Setenv("MULTI_K2", "key-two")
+	var key1Calls, key2Calls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Header.Get("Authorization") {
+		case "Bearer key-one":
+			key1Calls.Add(1)
+			w.Header().Set("Retry-After", "3600")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":{"message":"rate limited"}}`))
+		case "Bearer key-two":
+			key2Calls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"ok"}}]}`))
+		default:
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+	}))
+	defer upstream.Close()
+	yaml := fmt.Sprintf(`
+version: "1"
+server:
+  state_file: %q
+budget_guard:
+  currency: RUB
+  limits: {daily: 100, monthly: 1000}
+providers:
+  p:
+    base_url: %q
+    api_keys: ["${MULTI_K1}", "${MULTI_K2}"]
+    models:
+      m: {upstream_name: "m", cost_per_1m_input: 0, cost_per_1m_output: 0}
+aliases:
+  a/free:
+    type: pool
+    sticky: {enabled: false}
+    pool: [{provider: p, model: m}]
+`, statePath, upstream.URL)
+
+	srv1, _, _ := newFlowProxy(t, yaml)
+	ts1 := httptest.NewServer(srv1.Handler())
+	resp, body := doChat(t, ts1.URL, `{"model":"a/free","messages":[{"role":"user","content":"hi"}]}`, nil)
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("X-Librewrap-Attempts") != "2" {
+		t.Fatalf("first status=%d attempts=%q body=%s", resp.StatusCode, resp.Header.Get("X-Librewrap-Attempts"), body)
+	}
+	ts1.Close()
+	if err := srv1.FlushState(); err != nil {
+		t.Fatalf("FlushState: %v", err)
+	}
+	raw, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	if !strings.Contains(text, `"key_cooldowns"`) {
+		t.Fatalf("state missing key_cooldowns:\n%s", text)
+	}
+	if strings.Contains(text, "key-one") || strings.Contains(text, "key-two") {
+		t.Fatalf("state leaked key values:\n%s", text)
+	}
+
+	srv2, _, _ := newFlowProxy(t, yaml)
+	if info := srv2.keyPoolSnapshot(srv2.currentCfg())["p"]; info.Total != 2 || info.Cooling != 1 {
+		t.Fatalf("restored key pool = %+v", info)
+	}
+	ts2 := httptest.NewServer(srv2.Handler())
+	defer ts2.Close()
+	resp, body = doChat(t, ts2.URL, `{"model":"a/free","messages":[{"role":"user","content":"again"}]}`, nil)
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("X-Librewrap-Attempts") != "1" {
+		t.Fatalf("after restart status=%d attempts=%q body=%s", resp.StatusCode, resp.Header.Get("X-Librewrap-Attempts"), body)
+	}
+	if key1Calls.Load() != 1 || key2Calls.Load() != 2 {
+		t.Fatalf("key calls after restart k1=%d k2=%d", key1Calls.Load(), key2Calls.Load())
+	}
+	srv2.coolKey("p", 1, time.Hour)
+	if !srv2.stateDirty.Load() {
+		t.Fatal("coolKey must mark state dirty")
+	}
+}
+
 func TestStateLoadDropsExpiredAndHandlesBadFiles(t *testing.T) {
 	dir := t.TempDir()
 	statePath := filepath.Join(dir, "state.json")
@@ -185,6 +269,7 @@ func TestStateLoadDropsExpiredAndHandlesBadFiles(t *testing.T) {
 		},
 		Cooldowns:         []persistedCooldown{{Provider: "p1", Model: "m1", Failures: 2, Until: past, LastStatus: 429, Reason: quotaExhaustedReason}},
 		ProviderCooldowns: []persistedProviderCooldown{{Provider: "p1", Failures: 2, Until: past, LastStatus: 429, Reason: quotaExhaustedReason}},
+		KeyCooldowns:      []persistedKeyCooldown{{Provider: "p", Index: 0, Until: past}},
 		StreamBreaks:      map[string]map[string][]time.Time{"p1": {"m1": {past}}},
 	}
 	data, err := json.Marshal(expired)
@@ -224,8 +309,11 @@ aliases:
 	srv.breakMu.Lock()
 	breaks := len(srv.streamBreaks)
 	srv.breakMu.Unlock()
-	if load != 0 || quotaLen != 0 || breaks != 0 {
-		t.Fatalf("expired state restored: load=%d quota=%d breaks=%d", load, quotaLen, breaks)
+	srv.keysMu.Lock()
+	keyCool := len(srv.keyCooldown)
+	srv.keysMu.Unlock()
+	if load != 0 || quotaLen != 0 || breaks != 0 || keyCool != 0 {
+		t.Fatalf("expired state restored: load=%d quota=%d breaks=%d keyCool=%d", load, quotaLen, breaks, keyCool)
 	}
 
 	// Corrupt JSON is ignored with a warning and never prevents startup.

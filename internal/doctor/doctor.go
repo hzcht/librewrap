@@ -30,6 +30,7 @@ import (
 	"librewrap/internal/budget"
 	"librewrap/internal/config"
 	"librewrap/internal/envfile"
+	"librewrap/internal/jsonc"
 	"librewrap/internal/netx"
 )
 
@@ -407,60 +408,8 @@ type opencodeDoc struct {
 	} `json:"providers"`
 }
 
-// stripJSONC removes // and /* */ comments and trailing commas outside strings.
 func stripJSONC(data []byte) []byte {
-	var b strings.Builder
-	b.Grow(len(data))
-	inStr, esc := false, false
-	for i := 0; i < len(data); i++ {
-		c := data[i]
-		if inStr {
-			b.WriteByte(c)
-			switch {
-			case esc:
-				esc = false
-			case c == '\\':
-				esc = true
-			case c == '"':
-				inStr = false
-			}
-			continue
-		}
-		if c == '"' {
-			inStr = true
-			b.WriteByte(c)
-			continue
-		}
-		if c == '/' && i+1 < len(data) && data[i+1] == '/' {
-			i += 2
-			for i < len(data) && data[i] != '\n' {
-				i++
-			}
-			if i < len(data) {
-				b.WriteByte(data[i])
-			}
-			continue
-		}
-		if c == '/' && i+1 < len(data) && data[i+1] == '*' {
-			i += 2
-			for i+1 < len(data) && (data[i] != '*' || data[i+1] != '/') {
-				i++
-			}
-			i++
-			continue
-		}
-		if c == ',' {
-			j := i + 1
-			for j < len(data) && (data[j] == ' ' || data[j] == '\t' || data[j] == '\n' || data[j] == '\r') {
-				j++
-			}
-			if j < len(data) && (data[j] == '}' || data[j] == ']') {
-				continue
-			}
-		}
-		b.WriteByte(c)
-	}
-	return []byte(b.String())
+	return jsonc.Strip(data)
 }
 
 func opencodeAliasLimits(cfg *config.Config, alias *config.Alias) (int, int) {

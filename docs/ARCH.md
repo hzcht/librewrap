@@ -43,7 +43,7 @@ cmd/librewrap  ──►  internal/proxy  ──►  internal/config
 
 | Package | Responsibility |
 |---|---|
-| `cmd/librewrap` | Flags (`--config`, `--env-file`, `--pid-file`, `--dry-run`, `--stats`), subcommands `serve`, `probe`, `doctor`, `opencode-config`, `estimate`, `quotas`, `savings`, `stop`, `restart`; PID file, config watcher, reload loader, state flush hook, serve lifecycle. |
+| `cmd/librewrap` | Flags (`--config`, `--env-file`, `--pid-file`, `--dry-run`, `--stats`), subcommands `serve`, `probe`, `doctor`, `opencode-config`, `init --opencode`, `estimate`, `quotas`, `savings`, `stop`, `restart`; PID file, config watcher, reload loader, state flush hook, serve lifecycle. |
 | `internal/config` | Strict YAML, `${ENV}` expansion (with injectable lookup), defaults, validation (proxy routes, capabilities, `api_keys`, provider quotas, strategies, named budgets, ladders, `param_dialect`, reload-safe lookup), alias listing. |
 | `internal/netx` | Upstream HTTP transports with explicit proxy routing (`proxy.url`, per-provider `proxy_url`). |
 | `internal/budget` | Ledger v2 Reserve/Commit guard: legacy global caps plus named budgets (`budget_guard.budgets`), durable `pending` reservations with fsync + atomic rename and startup reconciliation; live `UpdateLimits`/`SetBudgets`/`SetDayBoundary`. |
@@ -203,9 +203,11 @@ Escalation reasons are restricted by `escalate_on` (default `pool_exhausted`,
   corrupt or unsupported version logged and ignored; expired entries dropped) and
   `serve` runs a 30s dirty-flush loop plus a final flush on shutdown. Persisted:
   balanced UTC-day load counters, proactive quota windows, active candidate/provider
-  cooldowns and active stream-break timestamps (atomic temp+rename, 0600). Never
-  persisted: API keys, bodies/prompts, sticky pins/lineage hashes, key-index
-  cooldowns. `state_file` changes require restart; hot reload preserves memory state.
+  cooldowns, active key-index cooldown expiries and active stream-break timestamps
+  (atomic temp+rename, 0600). Key cooldowns persist only `provider`, `index` and
+  `until`, never key values or hashes. Never persisted: API keys, bodies/prompts,
+  sticky pins/lineage hashes. `state_file` changes require restart; hot reload
+  preserves memory state.
 
 ## Stats endpoint (`GET /stats`)
 
@@ -221,8 +223,20 @@ countdowns plus passive `rate_limit_remaining`/`rate_limit_reset` hints), newest
 includes `stream_break`), `unexpected_cost` totals, `bad_tool_json_total`,
 `quota_exhausted_total`, `stream_breaks_total` and `provider_keys` (total/cooling
 counts only). Access is loopback-only when `server.api_key` is unset, otherwise
-bearer-protected. `/stats` and `/admin/*` share the same access rule and never
-mutate config, budget or counters.
+bearer-protected. `/stats`, `/metrics` and `/admin/*` share the same access rule
+and never mutate config, budget or counters.
+
+## Metrics endpoint (`GET /metrics`)
+
+Prometheus text exposition (`text/plain; version=0.0.4`) built from the same
+snapshot as `/stats`, read-only under the same loopback/bearer rule. Families:
+`librewrap_build_info`, `librewrap_uptime_seconds`, global unexpected-cost/bad-tool/
+quota-exhausted/stream-break totals, per-alias and per-provider request/error/
+attempt/token/cost/TTFT counters, provider key pool totals/cooling, active
+candidate and provider cooldowns with retry-after seconds, provider proactive
+quota usage/limits/reset countdowns, global and named budget spend/reserved/limits.
+Labels escape backslashes, newlines and quotes; no keys, bodies or prompts are
+included.
 
 ## Invariants
 
@@ -247,7 +261,8 @@ mutate config, budget or counters.
   in logs and the ledger.
 - `librewrap probe` and `librewrap doctor` run outside the request path and never call paid
   chat completions or change config, ledger or routing state.
-- `/stats` is read-only; counters and recent requests live in memory under a mutex.
+- `/stats` and `/metrics` are read-only; counters and recent requests live in memory
+  under a mutex.
 - Named-budget reservation is synchronous and durable (fsync + atomic rename) before
   the paid call, released or committed exactly once, and fail-closed on ledger write
   errors. Pending reservations survive crashes and are reconciled at startup
@@ -294,11 +309,14 @@ mutate config, budget or counters.
   timeout, passive rate hints, sticky/body session keys and compaction lineage,
   round-robin/priority/balanced, stream timing/errors, usage fallback, unexpected
   cost, bad tool JSON, TTFT/recent stats, reload/shutdown/auth, explicit proxy
-  routing, persistent state round-trips, config validation, env-file map/fresh reload,
+  routing, persistent state round-trips (including key-index cooldown expiries),
+  Prometheus `/metrics` output/access, config validation, env-file map/fresh reload,
   probe modes, doctor opencode and default-model-bypass checks, opencode-config,
-  estimate/quotas/savings CLI, PID/stop/restart helper process flows and watcher
+  `init --opencode` JSONC merge/backup/idempotency/dry-run, estimate/quotas/savings
+  CLI, PID/stop/restart helper process flows and watcher
   reload. GitHub Actions (`ci.yml`) runs gofumpt, build/vet, tests with `-race` on
-  Ubuntu, lint, gosec, govulncheck and gitleaks on every push/PR.
+  Ubuntu, coverage artifact upload, lint, gosec, govulncheck, deadcode and gitleaks
+  on every push/PR.
 - Manual checks: run `librewrap probe --tools --stream` and `librewrap doctor`; provider
   verification notes live in `docs/FREE_MODELS.md`.
 - `go test -race` needs cgo/gcc; run in WSL or `.github/workflows/ci.yml`.
@@ -307,5 +325,6 @@ mutate config, budget or counters.
 
 - New providers and free models are config-only, provided they are OpenAI-compatible.
 - New providers/models and local guards are config-only. Manual probing is
-  `librewrap probe`, diagnostics are `librewrap doctor`, read-only runtime metrics are
-  `GET /stats`, and the budget ledger is printed by `--stats`.
+  `librewrap probe`, diagnostics are `librewrap doctor`, read-only runtime snapshots
+  are `GET /stats` and Prometheus `GET /metrics`, and the budget ledger is printed by
+  `--stats`.

@@ -36,7 +36,9 @@ commit secret values; tests must use dummy `t.Setenv` values.
 | `cmd/librewrap/extras.go` | `estimate`, `quotas` (provider usage/cooldowns/named budgets from `/stats`), `savings` commands. |
 | `cmd/librewrap/lifecycle.go` | PID file, health checks, `stop`/`restart`, detached spawn, fresh-`.env` loader, config watcher with debounce. |
 | `cmd/librewrap/opencodecfg.go` | Builds the `providers.librewrap` JSON snippet; never embeds a real key. |
+| `cmd/librewrap/opencode_init.go` | `init --opencode`: JSONC-preserving merge of `providers.librewrap` and default model, backup, atomic write. |
 | `cmd/librewrap/proc_*.go` | Platform-specific detached-process attributes. |
+| `internal/jsonc` | Comment/trailing-comma stripping and offset-preserving JSONC parser for safe config edits. |
 | `internal/config` | Strict YAML (`KnownFields`), `${ENV}` expansion, defaults, validation, strategies, provider guards; contract in `doc.go`. |
 | `internal/netx` | Per-provider HTTP transport with explicit route (`proxy_url` → `proxy.url` → environment). |
 | `internal/budget` | JSON ledger v2 Guard: legacy `Reserve` → `Commit` plus named budgets and durable `pending` reservations (`named.go`) with `MarkFirstByte`, startup reconciliation, `NamedStatuses`; fsync + atomic replace; live `UpdateLimits`/`SetDayBoundary`/`SetBudgets`. |
@@ -96,7 +98,8 @@ commit secret values; tests must use dummy `t.Setenv` values.
    `explicit_only` alias (for example `premium`) in a ladder.
 4. Verify with `--dry-run`, `librewrap doctor --json`, and
    `librewrap probe --tools --stream --json`; then sync
-   `librewrap opencode-config` limits with `~/.config/opencode/opencode.jsonc`.
+   `librewrap opencode-config` limits with `~/.config/opencode/opencode.jsonc`; use
+`librewrap init --opencode` to merge the provider block and default model safely.
 5. Record the dated verification and known limits in `docs/FREE_MODELS.md`; add a
    `CHANGELOG.md` entry.
 
@@ -164,9 +167,11 @@ go run ./cmd/librewrap --config config.yaml --env-file .env --dry-run
   error deterministic (invalid port): Go 1.27 on Linux may allow a second bind on a
   busy port via `SO_REUSEPORT`.
 - `.github/workflows/ci.yml` pins tool versions (gofumpt v0.12.0, golangci-lint
-  v2.15.0, gosec v2.30.0, govulncheck v1.10.0, gitleaks v8.30.1) and runs gofumpt,
-  build/vet/mod verify, tests (`-race` on Ubuntu), lint, gosec, govulncheck and
-  gitleaks on push to `main` and pull requests.
+  v2.15.0, gosec v2.30.0, govulncheck v1.10.0, gitleaks v8.30.1, deadcode v0.53.0) and
+  runs gofumpt, build/vet/mod verify, tests (`-race` on Ubuntu), a coverage profile
+  uploaded as an artifact, lint, gosec, govulncheck, deadcode and gitleaks on push to
+  `main` and pull requests.
+- Benchmarks: `go test ./internal/budget -run '^$' -bench . -benchmem`.
 - `cover.out`, `*.exe`, `data/` and logs are local artifacts; never commit them.
 
 ## Debugging
@@ -190,6 +195,9 @@ go run ./cmd/librewrap --config config.yaml --env-file .env --dry-run
   passive `rate_limit_remaining`/`rate_limit_reset` hints), `provider_keys`,
   `recent_requests`, `unexpected_cost`, `bad_tool_json_total`,
   `quota_exhausted_total`, `stream_breaks_total`.
+- Prometheus metrics are available at `GET /metrics` (same access rule as `/stats`):
+  request/token/cost/TTFT counters per alias and provider, cooldowns, key-pool
+  cooling, provider quotas and global/named budgets.
 - `librewrap doctor --json` checks config/env names, provider catalogs, local
   health/stats, budget, opencode.jsonc limits/default-model bypass and staleness; it
   does not call chat.
@@ -200,8 +208,9 @@ go run ./cmd/librewrap --config config.yaml --env-file .env --dry-run
 - `librewrap probe --tools --stream --json` verifies real zero-cost chat/tool/SSE paths
   and skips paid models.
 - `server.state_file` (`data/librewrap.state.json` locally) persists load counters,
-  proactive quota windows, active cooldowns and stream-break timestamps; it is
-  readable JSON with no secrets. Delete it to start clean; corrupt files are ignored.
+  proactive quota windows, active candidate/provider cooldowns, key-index cooldown
+  expiries and stream-break timestamps; it is readable JSON with no secrets. Delete
+  it to start clean; corrupt files are ignored.
 
 ## Release checklist
 
@@ -222,11 +231,10 @@ go run ./cmd/librewrap --config config.yaml --env-file .env --dry-run
 - Local proactive request guards are conservative estimates in fixed UTC windows, not
   provider quota accounting; remaining quota is learned from upstream 429/reset data.
 - Sticky pins and lineage hashes stay in memory (reset on restart); `state_file`
-  restores cooldowns/load/quota windows only. Key-index cooldowns are memory-only.
+  restores candidate/provider cooldowns, key-index cooldown expiries, load counters
+  and quota windows only.
 - Legacy `budget_guard_enforced: true` aliases without a named budget use the
   in-memory global reservation (not crash-durable); prefer named budgets for paid
   tiers.
-- No `init --opencode` command: add the `opencode-config` block manually and point
-  the default model at a librewrap alias; `doctor` warns when it bypasses librewrap.
 - `doctor` checks `/models` reachability, not chat quota; use `probe` for chat.
 - `go test -race` is not available on this Windows host without gcc; use WSL or CI.

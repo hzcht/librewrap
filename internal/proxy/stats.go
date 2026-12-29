@@ -267,18 +267,10 @@ type statsResponse struct {
 }
 
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
-	requestID := w.Header().Get("X-Request-ID")
-	if requestID == "" {
-		requestID = newRequestID()
-		w.Header().Set("X-Request-ID", requestID)
-	}
-	st := s.currentState()
-	if st.cfg.Server.APIKey == "" && !isLoopbackRemote(r.RemoteAddr) {
-		s.log.Warn("stats denied", "op", "stats", "request_id", requestID, "status", http.StatusForbidden, "error_code", "forbidden")
-		writeAPIError(w, http.StatusForbidden, "authentication_error", "forbidden",
-			"/stats requires loopback access or server.api_key auth")
+	if !s.observabilityAllowed(w, r, "stats") {
 		return
 	}
+	st := s.currentState()
 	aliases, providers, recent, unexpected, badTool, quota, uptime, streamBreaks := s.stats.snapshot()
 	keys := s.keyPoolSnapshot(st.cfg)
 	h := s.getHealth()
@@ -301,6 +293,23 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		ProviderCooldowns:   h.providerCooldownSnapshot(),
 		ProviderUsage:       s.providerUsageSnapshot(st.cfg),
 	})
+}
+
+// observabilityAllowed applies the shared loopback/API-key gate for /stats and
+// /metrics. Client bearer auth is already enforced by Handler when api_key is set.
+func (s *Server) observabilityAllowed(w http.ResponseWriter, r *http.Request, op string) bool {
+	requestID := w.Header().Get("X-Request-ID")
+	if requestID == "" {
+		requestID = newRequestID()
+		w.Header().Set("X-Request-ID", requestID)
+	}
+	if s.currentCfg().Server.APIKey == "" && !isLoopbackRemote(r.RemoteAddr) {
+		s.log.Warn(op+" denied", "op", op, "request_id", requestID, "status", http.StatusForbidden, "error_code", "forbidden")
+		writeAPIError(w, http.StatusForbidden, "authentication_error", "forbidden",
+			"/"+op+" requires loopback access or server.api_key auth")
+		return false
+	}
+	return true
 }
 
 func isLoopbackRemote(remoteAddr string) bool {

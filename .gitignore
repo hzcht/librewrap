@@ -36,3 +36,4 @@ data/
 # Editor/IDE
 .idea/
 .vscode/
+.opencode/

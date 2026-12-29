@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -38,6 +39,14 @@ type persistedProviderCooldown struct {
 	Reason     string    `json:"reason,omitempty"`
 }
 
+// persistedKeyCooldown stores only the provider and key index, never the key
+// value or its hash.
+type persistedKeyCooldown struct {
+	Provider string    `json:"provider"`
+	Index    int       `json:"index"`
+	Until    time.Time `json:"until"`
+}
+
 // persistedState is the non-secret operational snapshot saved to
 // server.state_file. It never contains API keys, request bodies, prompts or
 // sticky lineage hashes.
@@ -50,6 +59,7 @@ type persistedState struct {
 	ProviderQuota     map[string]persistedQuotaState    `json:"provider_quota,omitempty"`
 	Cooldowns         []persistedCooldown               `json:"cooldowns,omitempty"`
 	ProviderCooldowns []persistedProviderCooldown       `json:"provider_cooldowns,omitempty"`
+	KeyCooldowns      []persistedKeyCooldown            `json:"key_cooldowns,omitempty"`
 	StreamBreaks      map[string]map[string][]time.Time `json:"stream_breaks,omitempty"`
 }
 
@@ -142,6 +152,31 @@ func (s *Server) snapshotState(now time.Time) persistedState {
 			return out.ProviderCooldowns[i].Provider < out.ProviderCooldowns[j].Provider
 		})
 	}
+
+	s.keysMu.Lock()
+	for slot, until := range s.keyCooldown {
+		if !now.Before(until) {
+			continue
+		}
+		provider, rawIdx, ok := strings.Cut(slot, "#")
+		if !ok || provider == "" {
+			continue
+		}
+		idx, err := strconv.Atoi(rawIdx)
+		if err != nil || idx < 0 {
+			continue
+		}
+		out.KeyCooldowns = append(out.KeyCooldowns, persistedKeyCooldown{
+			Provider: provider, Index: idx, Until: until.UTC(),
+		})
+	}
+	s.keysMu.Unlock()
+	sort.Slice(out.KeyCooldowns, func(i, j int) bool {
+		if out.KeyCooldowns[i].Provider != out.KeyCooldowns[j].Provider {
+			return out.KeyCooldowns[i].Provider < out.KeyCooldowns[j].Provider
+		}
+		return out.KeyCooldowns[i].Index < out.KeyCooldowns[j].Index
+	})
 
 	s.breakMu.Lock()
 	for key, list := range s.streamBreaks {
@@ -239,6 +274,15 @@ func (s *Server) applyState(ps persistedState, now time.Time) {
 		h.mu.Unlock()
 	}
 
+	s.keysMu.Lock()
+	for _, kc := range ps.KeyCooldowns {
+		if kc.Provider == "" || kc.Index < 0 || !kc.Until.After(now) {
+			continue
+		}
+		s.keyCooldown[keySlot(kc.Provider, kc.Index)] = kc.Until
+	}
+	s.keysMu.Unlock()
+
 	s.breakMu.Lock()
 	cutoff := now.Add(-streamBreakWindow)
 	for provider, models := range ps.StreamBreaks {
@@ -279,6 +323,7 @@ func (s *Server) loadStateFrom(path string, now time.Time) {
 	s.applyState(ps, now)
 	s.log.Info("state loaded", "op", "state", "path", path,
 		"cooldowns", len(ps.Cooldowns), "provider_cooldowns", len(ps.ProviderCooldowns),
+		"key_cooldowns", len(ps.KeyCooldowns),
 		"provider_quota", len(ps.ProviderQuota), "providers_loaded", len(ps.ProviderLoad))
 }
 

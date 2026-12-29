@@ -36,6 +36,7 @@ jobs:
           go install github.com/securego/gosec/v2/cmd/gosec@v2.30.0
           go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
           go install github.com/gitleaks/gitleaks/v8@v8.30.1
+          go install golang.org/x/tools/cmd/deadcode@v0.53.0
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
       - name: Format
         shell: bash
@@ -55,12 +56,28 @@ jobs:
           else
             go test ./... -count=1
           fi
+      - name: Coverage
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          go test ./... -coverprofile=coverage.out -count=1
+          go tool cover -func=coverage.out | tee coverage-summary.txt | tail -n 1
+      - name: Upload coverage
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: |
+            coverage.out
+            coverage-summary.txt
+          retention-days: 7
       - name: Lint and security
         shell: bash
         run: |
           golangci-lint run ./...
           gosec -quiet ./...
           govulncheck ./...
+          test -z "$(deadcode ./...)"
       - name: Secret scan
         if: matrix.os == 'ubuntu-latest'
         shell: bash

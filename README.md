@@ -85,6 +85,7 @@ go run ./cmd/librewrap --config config.yaml --env-file .env
 | `librewrap probe [--tools] [--stream] [--json]` | Check zero-cost models; paid models are skipped |
 | `librewrap doctor [--json]` | Read-only checks: config, providers, budget, OpenCode, default-model bypass |
 | `librewrap opencode-config` | Print the `providers.librewrap` block for `opencode.jsonc` |
+| `librewrap init --opencode [--opencode-path path] [--dry-run]` | Merge `providers.librewrap` and a librewrap default model into `opencode.jsonc` (preserves comments, creates backup) |
 | `librewrap estimate --file request.json [--alias librewrap/auto]` | Estimate cost per alias/tier without calling upstream |
 | `librewrap quotas` | Show provider quota windows, cooldowns and named budgets from `/stats` |
 | `librewrap savings` | Estimate saved money from free-tier tokens |
@@ -92,13 +93,15 @@ go run ./cmd/librewrap --config config.yaml --env-file .env
 
 ## OpenCode setup
 
-Run `librewrap opencode-config` and add the `providers.librewrap` block to
-`~/.config/opencode/opencode.jsonc`. Point your default model at a librewrap
-alias (`librewrap/auto`, `librewrap/free`, ...): `doctor` warns if the default
-model bypasses librewrap and Budget Guard. Restart OpenCode after config changes;
-running processes cache the old provider list. Do not reuse one static
-`X-Session-ID` value across sessions: pinning uses `sticky.header`, body fields
-or a conversation fingerprint.
+Run `librewrap init --opencode` to merge `providers.librewrap` into
+`~/.config/opencode/opencode.jsonc` (or `--opencode-path`), preserving comments
+and unrelated keys; it updates a bypassing default model to a librewrap alias
+(preferring `librewrap/auto`), creates a timestamped backup on change, and
+supports `--dry-run`. `librewrap opencode-config` still prints the provider block
+for manual setup. `doctor` warns if the default model bypasses librewrap and
+Budget Guard. Restart OpenCode after config changes; running processes cache the
+old provider list. Do not reuse one static `X-Session-ID` value across sessions:
+pinning uses `sticky.header`, body fields or a conversation fingerprint.
 
 ## Behavior
 
@@ -134,8 +137,9 @@ or a conversation fingerprint.
 - **Sticky sessions, reload, state.** Sticky key chain: header →
   `prompt_cache_key`/`user` → `metadata.session_id`/`conversation_id` →
   conversation fingerprint → client hash. `watch_config`/`/admin/reload` swap
-  config atomically; optional `server.state_file` persists cooldowns, quota
-  windows and load counters (no keys, prompts or sticky hashes).
+  config atomically; optional `server.state_file` persists candidate/provider
+  cooldowns, key-index cooldown expiries, quota windows and load counters (no keys,
+  prompts or sticky hashes).
 
 ## HTTP API
 
@@ -145,6 +149,7 @@ or a conversation fingerprint.
 | `GET /v1/models` | Aliases with `context_length` and `max_output_tokens` |
 | `POST /v1/chat/completions` | Raw JSON pass-through; SSE streaming supported |
 | `GET /stats` | Counters, cooldowns, named budgets, provider usage and rate hints, recent 50 requests |
+| `GET /metrics` | Prometheus text metrics for counters, cooldowns, key pools, budgets and provider quotas; loopback or bearer like `/stats` |
 | `POST /admin/reload` / `POST /admin/shutdown` | Hot reload or graceful stop; loopback or bearer |
 
 Errors use the OpenAI API error format
@@ -164,7 +169,8 @@ Errors use the OpenAI API error format
   probe-assisted snapshot, not live discovery.
 - After the first byte, upstream stream errors reach the client (~1% non-client
   breaks in observed logs; most logged aborts are client cancellations).
-- Sticky pins and per-key cooldowns are memory-only and reset on restart.
+- Sticky pins are memory-only and reset on restart; per-key cooldowns persist
+  only when `server.state_file` is configured.
 - Legacy `budget_guard_enforced: true` aliases without a named budget keep
   in-memory reservations (not crash-durable); prefer named budgets for paid tiers.
 - One currency per ledger: provider currencies must match `budget_guard.currency`

@@ -203,7 +203,7 @@ func (g *Guard) Commit(reserved, actual float64) error {
 
 func (g *Guard) persistLocked() error {
 	g.ledger.Version = 2
-	data, err := json.MarshalIndent(g.ledger, "", "  ")
+	data, err := json.Marshal(g.ledger)
 	if err != nil {
 		return fmt.Errorf("budget: encode ledger: %w", err)
 	}
