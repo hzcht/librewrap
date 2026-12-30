@@ -2,10 +2,6 @@ version: 2
 
 project_name: librewrap
 
-before:
-  hooks:
-    - go mod tidy
-
 builds:
   - id: librewrap
     main: ./cmd/librewrap
@@ -15,10 +11,17 @@ builds:
     goos:
       - windows
       - linux
-      - darwin
     goarch:
       - amd64
+      - "386"
       - arm64
+      - arm
+    goarm:
+      - "6"
+      - "7"
+    ignore:
+      - goos: windows
+        goarch: arm
     ldflags:
       - -s -w -X main.buildVersion={{.Version}}
 
@@ -27,7 +30,7 @@ archives:
     formats:
       - zip
     name_template: >-
-      {{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}
+      {{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ if eq .Arch "amd64" }}x64{{ else if eq .Arch "386" }}x32{{ else }}{{ .Arch }}{{ end }}{{ if .Arm }}v{{ .Arm }}{{ end }}
 
 checksum:
   name_template: checksums.txt

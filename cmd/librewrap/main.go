@@ -32,7 +32,7 @@ const (
 )
 
 // buildVersion is surfaced through /healthz and /stats; override with -ldflags.
-var buildVersion = "0.8.0"
+var buildVersion = "0.9.0"
 
 type cliOptions struct {
 	command          string // "", "serve", "probe", "doctor", "opencode-config", "init", "migrate-budgets", "route", "stop", "restart", "estimate", "quotas", "savings"

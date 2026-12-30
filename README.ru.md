@@ -87,6 +87,15 @@ sequenceDiagram
 (когда известен сброс); тир, упёршийся в бюджет, останавливает лестницу с 402
 `budget_exhausted`.
 
+## Релизы
+
+Собранные бинарники публикуются на странице [Releases](https://github.com/hzcht/librewrap/releases):
+
+- Windows: x64 (`amd64`), x32 (`386`), ARM64
+- Linux: x64 (`amd64`), x32 (`386`), ARM64, ARMv6, ARMv7
+
+К каждому релизу прилагается `checksums.txt`.
+
 ## Быстрый старт
 
 ```powershell
@@ -205,7 +214,7 @@ Tool calling и лимиты контекста зависят от скачан
 
 | Путь | Поведение |
 |---|---|
-| `GET /healthz` | `{"status":"ok","service":"librewrap","version":"0.8.0",...}` |
+| `GET /healthz` | `{"status":"ok","service":"librewrap","version":"0.9.0",...}` |
 | `GET /v1/models` | Алиасы с `context_length` и `max_output_tokens` |
 | `POST /v1/chat/completions` | Прозрачная передача JSON; поддерживается SSE |
 | `GET /stats` | Счётчики, cooldown, именованные бюджеты, лимиты и rate-hints провайдеров, последние 50 запросов |

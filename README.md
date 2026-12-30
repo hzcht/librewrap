@@ -86,6 +86,15 @@ exhausted the response is an honest 429 with `Retry-After`/`X-Librewrap-Next-Res
 when a reset time is known; a tier whose budget cap is reached stops the ladder
 with 402 `budget_exhausted`.
 
+## Releases
+
+Tagged builds are published on the [Releases](https://github.com/hzcht/librewrap/releases) page:
+
+- Windows: x64 (`amd64`), x32 (`386`), ARM64
+- Linux: x64 (`amd64`), x32 (`386`), ARM64, ARMv6, ARMv7
+
+Each release includes `checksums.txt`.
+
 ## Quick start
 
 ```powershell
@@ -201,7 +210,7 @@ model. The local alias is never added to a free pool automatically.
 
 | Path | Behavior |
 |---|---|
-| `GET /healthz` | `{"status":"ok","service":"librewrap","version":"0.8.0",...}` |
+| `GET /healthz` | `{"status":"ok","service":"librewrap","version":"0.9.0",...}` |
 | `GET /v1/models` | Aliases with `context_length` and `max_output_tokens` |
 | `POST /v1/chat/completions` | Raw JSON pass-through; SSE streaming supported |
 | `GET /stats` | Counters, cooldowns, named budgets, provider usage and rate hints, recent 50 requests |

@@ -3,7 +3,7 @@
 Notable changes to librewrap. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions track `buildVersion` in `cmd/librewrap/main.go`.
 
-## [Unreleased]
+## [0.9.0] - 2026-12-30
 
 ### Added
 
