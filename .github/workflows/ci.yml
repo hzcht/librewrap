@@ -35,7 +35,7 @@ jobs:
           go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
           go install github.com/securego/gosec/v2/cmd/gosec@v2.30.0
           go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
-          go install github.com/gitleaks/gitleaks/v8@v8.30.1
+          go install github.com/zricethezav/gitleaks/v8@v8.29.1
           go install golang.org/x/tools/cmd/deadcode@v0.53.0
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
       - name: Format

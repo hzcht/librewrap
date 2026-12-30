@@ -176,7 +176,7 @@ go run ./cmd/librewrap --config config.yaml --env-file .env --dry-run
   error deterministic (invalid port): Go 1.27 on Linux may allow a second bind on a
   busy port via `SO_REUSEPORT`.
 - `.github/workflows/ci.yml` pins tool versions (gofumpt v0.12.0, golangci-lint
-  v2.15.0, gosec v2.30.0, govulncheck v1.10.0, gitleaks v8.30.1, deadcode v0.53.0) and
+  v2.15.0, gosec v2.30.0, govulncheck v1.10.0, gitleaks v8.29.1, deadcode v0.53.0) and
   runs gofumpt, build/vet/mod verify, tests (`-race` on Ubuntu), a coverage profile
   uploaded as an artifact, lint, gosec, govulncheck, deadcode and gitleaks on push to
   `main` and pull requests.
