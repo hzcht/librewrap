@@ -41,7 +41,7 @@ func TestBillingBlockedFromStats(t *testing.T) {
 	}))
 	defer srv.Close()
 	check := &ServerCheck{}
-	_ = fetchConfigLoadedAt(context.Background(), srv.Client(), srv.URL, check)
+	_ = fetchConfigLoadedAt(context.Background(), srv.Client(), srv.URL, nil, check)
 	if len(check.BillingBlocked) != 1 || check.BillingBlocked[0] != "abliteration (HTTP 402)" {
 		t.Fatalf("billing blocked = %+v", check.BillingBlocked)
 	}

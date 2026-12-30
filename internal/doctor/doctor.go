@@ -81,6 +81,7 @@ type ServerCheck struct {
 	StartedAt      string   `json:"started_at,omitempty"`
 	ConfigLoadedAt string   `json:"config_loaded_at,omitempty"`
 	BillingBlocked []string `json:"billing_blocked,omitempty"`
+	ColdReserves   []string `json:"cold_reserves,omitempty"`
 	Note           string   `json:"note,omitempty"`
 }
 
@@ -145,6 +146,9 @@ func Run(ctx context.Context, opts Options) Report {
 	rep.Server = checkServer(ctx, cfg)
 	for _, blocked := range rep.Server.BillingBlocked {
 		rep.Warnings = append(rep.Warnings, fmt.Sprintf("provider %s: key OK, chat blocked: billing_blocked; top up the account or check billing", blocked))
+	}
+	for _, reserve := range rep.Server.ColdReserves {
+		rep.Warnings = append(rep.Warnings, fmt.Sprintf("cold_reserve: %s has 0 requests since server start", reserve))
 	}
 	rep.Budget = checkBudget(cfg, &rep)
 	rep.Warnings = append(rep.Warnings, configWarnings(cfg)...)
@@ -332,12 +336,12 @@ func checkServer(ctx context.Context, cfg *config.Config) ServerCheck {
 	}
 	check.Reachable = true
 	if cfg.Server.APIKey == "" {
-		check.ConfigLoadedAt = fetchConfigLoadedAt(callCtx, client, base, &check)
+		check.ConfigLoadedAt = fetchConfigLoadedAt(callCtx, client, base, cfg, &check)
 	}
 	return check
 }
 
-func fetchConfigLoadedAt(ctx context.Context, client *http.Client, base string, check *ServerCheck) string {
+func fetchConfigLoadedAt(ctx context.Context, client *http.Client, base string, cfg *config.Config, check *ServerCheck) string {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/stats", nil)
 	if err != nil {
 		check.Note = "stats probe failed"
@@ -362,6 +366,10 @@ func fetchConfigLoadedAt(ctx context.Context, client *http.Client, base string, 
 			Reason     string `json:"reason"`
 			LastStatus int    `json:"last_status"`
 		} `json:"provider_cooldowns"`
+		Providers map[string]struct {
+			Requests int64 `json:"requests"`
+			Errors   int64 `json:"errors"`
+		} `json:"providers"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&st); err != nil {
 		check.Note = "stats response is not JSON"
@@ -375,7 +383,39 @@ func fetchConfigLoadedAt(ctx context.Context, client *http.Client, base string, 
 	}
 	slices.Sort(names)
 	check.BillingBlocked = names
+	check.ColdReserves = coldReserves(cfg, st.Providers)
 	return st.ConfigLoadedAt
+}
+
+func coldReserves(cfg *config.Config, providers map[string]struct {
+	Requests int64 `json:"requests"`
+	Errors   int64 `json:"errors"`
+},
+) []string {
+	if cfg == nil || len(providers) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0)
+	for aliasName, alias := range cfg.Aliases {
+		if alias == nil || alias.Type != "pool" {
+			continue
+		}
+		for _, e := range alias.Pool {
+			stat, ok := providers[e.Provider]
+			if !ok || stat.Requests+stat.Errors > 0 {
+				continue
+			}
+			item := fmt.Sprintf("%s/%s in alias %s", e.Provider, e.Model, aliasName)
+			if seen[item] {
+				continue
+			}
+			seen[item] = true
+			out = append(out, item)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 func checkBudget(cfg *config.Config, rep *Report) *budget.Status {

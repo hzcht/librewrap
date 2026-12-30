@@ -54,9 +54,27 @@ func conversationFingerprint(req map[string]any) string {
 }
 
 type usageInfo struct {
-	PromptTokens     int      `json:"prompt_tokens"`
-	CompletionTokens int      `json:"completion_tokens"`
-	Cost             *float64 `json:"cost,omitempty"`
+	PromptTokens         int      `json:"prompt_tokens"`
+	CompletionTokens     int      `json:"completion_tokens"`
+	Cost                 *float64 `json:"cost,omitempty"`
+	CachedTokens         int      `json:"cached_tokens,omitempty"`
+	CacheReadInputTokens int      `json:"cache_read_input_tokens,omitempty"`
+	PromptTokensDetails  *struct {
+		CachedTokens int `json:"cached_tokens"`
+	} `json:"prompt_tokens_details,omitempty"`
+}
+
+func (u *usageInfo) cachedPromptTokens() int {
+	if u == nil {
+		return 0
+	}
+	if u.PromptTokensDetails != nil && u.PromptTokensDetails.CachedTokens > 0 {
+		return u.PromptTokensDetails.CachedTokens
+	}
+	if u.CachedTokens > 0 {
+		return u.CachedTokens
+	}
+	return u.CacheReadInputTokens
 }
 
 func estimateInputTokens(rawBody []byte) int {
@@ -255,12 +273,16 @@ func (s *Server) selectCandidatesMode(st *serverState, aliasName string, alias *
 		return nil, quotaCooling, true
 	}
 	cands = quotaCands
-	if alias.Strategy == "balanced" && len(cands) > 1 {
+	if (alias.Strategy == "balanced" || alias.Strategy == "latency") && len(cands) > 1 {
 		keepFirst := 0
 		if pinnedFound && pinned != "" && (cands[0].provider+"\x00"+cands[0].model) == pinned {
 			keepFirst = 1
 		}
-		s.sortBalanced(cands[keepFirst:], alias, st.cfg)
+		if alias.Strategy == "balanced" {
+			s.sortBalanced(cands[keepFirst:], alias, st.cfg)
+		} else {
+			s.sortLatency(cands[keepFirst:])
+		}
 	}
 	cands = limitAttempts(cands, alias.FallbackPolicy)
 	return s.deprioritizeRecent429(cands, pinned != ""), cooldownStatus{}, false

@@ -88,31 +88,31 @@ exhausted the response is an honest 429 with `Retry-After`/`X-Librewrap-Next-Res
 when a reset time is known; a tier whose budget cap is reached stops the ladder
 with 402 `budget_exhausted`.
 
-## Field report — 3 days of real OpenCode traffic (Dec 28–30, 2026)
+## Field report - 3 days of real OpenCode traffic (Dec 27-30, 2026)
 
-809 completed requests through the proxy, 21 providers configured, 5 carrying
+1319 completed requests through the proxy, 21 providers configured, 8 carrying
 load. No paid escalation was needed.
 
 | Metric | Value |
 |---|---|
-| Success rate | **97.2%** (786 × 200) |
-| Rescued by pre-first-byte failover | **22 requests** (up to 6 attempts) |
-| Prompt tokens served on free tiers | **77.3M** (~98k per request, 88:1 input:output) |
+| Success rate | **98.0%** (1293 × 200) |
+| Rescued by pre-first-byte failover | **39 requests** (up to 14 attempts) |
+| Prompt tokens served on free tiers | **142.2M** (~110k per request, 120.3:1 input:output) |
 | Actual spend | **0.069 RUB** · unexpected_cost: 0 · silent paid fallback: 0 |
-| Equivalent spend at deepseek-v4-flash pricing | ~2,790 RUB |
-| Equivalent spend at deepseek-v4-pro pricing | ~12,150 RUB |
-| Real upstream stream breaks (after first byte) | **9 / 809 = 1.1%** |
-| Client-initiated cancellations | 84 (normal OpenCode stop behavior, not failures) |
-| Broken tool-call JSON | **0** |
-| TTFT p50 / p95 | 1.15s / 4.86s |
+| Equivalent spend at deepseek-v4-flash pricing | ~5,130 RUB |
+| Equivalent spend at deepseek-v4-pro pricing | ~22,340 RUB |
+| Real upstream stream breaks (after first byte) | **12 / 1319 = 0.9%** |
+| Client-initiated cancellations | 165 (normal OpenCode stop behavior, not failures) |
+| Broken tool-call JSON | **1** |
+| TTFT p50 / p95 | 1.77s / 6.41s |
 
-Two generous providers (kilo 69%, requesty 27%) carried 96% of load. The ladder
-(free → capped cheap → explicit premium) exists as insurance for when they dry
-up — it never had to fire. Budget Guard integrity was confirmed in production:
-zero unexpected cost, zero silent spend.
+Two generous providers carried most of the load in the current process (kilo
+76.8%, requesty 10.0%); the ladder (free → capped cheap → explicit premium)
+exists as insurance for when they dry up — it never had to fire. Budget Guard
+integrity was confirmed in production: zero unexpected cost, zero silent spend.
 
-*Numbers from structured JSON logs; no prompts or keys were logged. Last 24h of
-the measured process: 243/243 requests succeeded. Details:
+*Numbers from structured JSON logs; no prompts or keys were logged. Current
+process: 750/753 requests succeeded. Details:
 [`docs/FIELD_REPORT_2026-12.md`](docs/FIELD_REPORT_2026-12.md).*
 
 ## Releases
@@ -177,6 +177,7 @@ go install github.com/hzcht/librewrap/cmd/librewrap@latest
 | `librewrap route --file request.json [--json]` | Read-only routing preview: sticky source, tiers, live candidates, capability gaps and budget check without upstream calls |
 | `librewrap quotas` | Show provider quota windows, cooldowns and named budgets from `/stats` (marks budgets at `warn_at` with `WARN`) |
 | `librewrap savings` | Estimate saved money from free-tier tokens |
+| `librewrap drill [--tier cheap|local|all]` | In-process loopback drill of paid reserve→commit and the keyless local tier; never touches production config or ledger |
 | `librewrap stop` / `restart` | Graceful stop or detached restart via PID file |
 
 ## OpenCode setup
@@ -253,14 +254,21 @@ model. The local alias is never added to a free pool automatically.
   stops. Sticky pins move to the escalated tier for the TTL when
   `restick_after_escalation: true`.
 - **Selection & quotas.** `balanced` orders within a priority tier by remaining
-  quota fraction, then UTC-day provider/model attempts; proactive RPM/RPD limits;
-  `Retry-After`/reset markers; provider-wide quota/key cooldowns. Passive
+  quota fraction, then UTC-day provider/model attempts; `latency` orders by
+  observed average provider TTFT; proactive RPM/RPD limits; `Retry-After`/reset
+  markers; provider-wide quota/key cooldowns. Passive
   `X-RateLimit-Remaining/Reset` headers from successful responses are exposed in
   `/stats.provider_usage`.
 - **Failover.** Only before the first meaningful SSE `data:` chunk and before any
-  client write, bounded by `failover_deadline_sec` (45 s). After first byte,
-  errors pass through unchanged; per-model `stream_idle_timeout_sec` overrides
-  the default 90 s.
+  client write, bounded by `failover_deadline_sec` (45 s). Optional alias or pool
+  entry `max_ttft_sec` overrides the first-token wait and is independent of the
+  failover deadline. After first byte, errors pass through unchanged; per-model
+  `stream_idle_timeout_sec` overrides the default 90 s.
+- **Observability.** Stream breaks are split by cause (`client_cancel`,
+  `upstream_eof`, `upstream_reset`, `idle_timeout`, `write_error`, `other`);
+  `client_cancel_ratio`, `provider_top1_share`, cached-token counters, sticky
+  source counts and config reload outcomes are exposed in `/stats` and `/metrics`.
+  Optional `logging.events_file` appends the same structured events as JSONL.
 - **Sticky sessions, reload, state.** Sticky key chain: header →
   `prompt_cache_key`/`user` → `metadata.session_id`/`conversation_id` →
   conversation fingerprint → client hash. `watch_config`/`/admin/reload` swap
@@ -272,11 +280,11 @@ model. The local alias is never added to a free pool automatically.
 
 | Path | Behavior |
 |---|---|
-| `GET /healthz` | `{"status":"ok","service":"librewrap","version":"0.9.1",...}` |
+| `GET /healthz` | `{"status":"ok","service":"librewrap","version":"0.9.2",...}` |
 | `GET /v1/models` | Aliases with `context_length` and `max_output_tokens` |
 | `POST /v1/chat/completions` | Raw JSON pass-through; SSE streaming supported |
-| `GET /stats` | Counters, cooldowns, named budgets, provider usage and rate hints, recent 50 requests |
-| `GET /metrics` | Prometheus text metrics for counters, cooldowns, key pools, budgets and provider quotas; loopback or bearer like `/stats` |
+| `GET /stats` | Counters, cooldowns, named budgets, provider usage and rate hints, stream-break causes, cached tokens, sticky sources, reload status, recent 50 requests |
+| `GET /metrics` | Prometheus text metrics for counters, cooldowns, key pools, budgets, provider quotas, stream-break causes, client-cancel ratio and top-1 concentration; loopback or bearer like `/stats` |
 | `POST /admin/reload` / `POST /admin/shutdown` | Hot reload or graceful stop; loopback or bearer |
 
 Upstream non-retryable error bodies are scrubbed of credential-looking values

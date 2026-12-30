@@ -210,21 +210,30 @@ func (s *Server) SetShutdownHook(fn func()) {
 // require a process restart.
 func (s *Server) Reload(newCfg *config.Config) error {
 	if newCfg == nil {
-		return fmt.Errorf("reload config is nil")
+		err := fmt.Errorf("reload config is nil")
+		s.stats.recordReload("rejected", err.Error())
+		return err
 	}
 	old := s.currentCfg()
 	if old.Server.Listen != newCfg.Server.Listen {
-		return fmt.Errorf("server.listen cannot be changed without restart")
+		err := fmt.Errorf("server.listen cannot be changed without restart")
+		s.stats.recordReload("rejected", err.Error())
+		return err
 	}
 	if old.BudgetGuard.StoragePath != newCfg.BudgetGuard.StoragePath ||
 		old.BudgetGuard.Currency != newCfg.BudgetGuard.Currency {
-		return fmt.Errorf("budget_guard.storage_path and currency cannot be changed without restart")
+		err := fmt.Errorf("budget_guard.storage_path and currency cannot be changed without restart")
+		s.stats.recordReload("rejected", err.Error())
+		return err
 	}
 	if old.Server.StateFile != newCfg.Server.StateFile {
-		return fmt.Errorf("server.state_file cannot be changed without restart")
+		err := fmt.Errorf("server.state_file cannot be changed without restart")
+		s.stats.recordReload("rejected", err.Error())
+		return err
 	}
 	changed := changedSections(old, newCfg)
 	if len(changed) == 0 {
+		s.stats.recordReload("skipped", "")
 		s.log.Info("config reload skipped", "op", "reload", "reason", "no_changes")
 		return nil
 	}
@@ -256,8 +265,18 @@ func (s *Server) Reload(newCfg *config.Config) error {
 	s.state.Store(st)
 	s.cfg = newCfg
 	s.reloadMu.Unlock()
+	s.stats.recordReload("ok", "")
 	s.log.Info("config reloaded", "op", "reload", "config_loaded_at", now.UTC().Format(time.RFC3339), "changed", strings.Join(changed, ","))
 	return nil
+}
+
+// RecordReloadError records a config reload rejection that happened before
+// Reload (for example YAML parse or validation failure in a watcher/admin path).
+func (s *Server) RecordReloadError(err error) {
+	if err == nil {
+		return
+	}
+	s.stats.recordReload("rejected", err.Error())
 }
 
 // changedSections lists top-level config sections that differ between old and
@@ -370,6 +389,7 @@ func (s *Server) handleAdminReload(w http.ResponseWriter, r *http.Request) {
 	}
 	newCfg, err := s.reloadFn()
 	if err != nil {
+		s.RecordReloadError(err)
 		s.log.Warn("config reload rejected", "op", "reload", "request_id", requestID,
 			"status", http.StatusBadRequest, "error_code", "config_reload_rejected", "error", err.Error())
 		writeAPIError(w, http.StatusBadRequest, "invalid_request_error", "config_reload_rejected", err.Error())

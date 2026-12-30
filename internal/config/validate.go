@@ -238,9 +238,9 @@ func (c *Config) validateAliases(add func(string, ...any)) {
 
 func (c *Config) validateAlias(name string, a *Alias, add func(string, ...any)) {
 	switch a.Strategy {
-	case "round_robin", "priority", "balanced":
+	case "round_robin", "priority", "balanced", "latency":
 	default:
-		add("alias %q: strategy must be \"round_robin\", \"priority\" or \"balanced\" (got %q)", name, a.Strategy)
+		add("alias %q: strategy must be \"round_robin\", \"priority\", \"balanced\" or \"latency\" (got %q)", name, a.Strategy)
 	}
 	if a.Budget != "" {
 		if _, ok := c.BudgetGuard.Budgets[a.Budget]; !ok {
@@ -249,6 +249,9 @@ func (c *Config) validateAlias(name string, a *Alias, add func(string, ...any)) 
 	}
 	if a.ReserveMaxOutputTokens < 0 || a.EscalationMinReserveSec < 0 {
 		add("alias %q: reserve_max_output_tokens and escalation_min_reserve_sec must be non-negative", name)
+	}
+	if a.MaxTTFTSec < 0 {
+		add("alias %q: max_ttft_sec must be non-negative", name)
 	}
 	switch a.Type {
 	case "pool":
@@ -288,6 +291,9 @@ func (c *Config) validatePoolAlias(name string, a *Alias, add func(string, ...an
 	}
 	seen := map[string]bool{}
 	for i, e := range a.Pool {
+		if e.MaxTTFTSec < 0 {
+			add("alias %q: pool[%d] max_ttft_sec must be non-negative", name, i)
+		}
 		key := e.Provider + "/" + e.Model
 		if seen[key] {
 			add("alias %q: duplicate pool entry %s", name, key)

@@ -11,6 +11,7 @@ import (
 	"math"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/hzcht/librewrap/internal/config"
@@ -38,6 +39,7 @@ type attemptResult struct {
 	quota              bool
 	route              string
 	streamBreak        bool
+	streamBreakCause   string
 	lastErrorClass     string
 	lastUpstreamStatus int
 	retryAfter         string
@@ -51,6 +53,7 @@ type responseMeta struct {
 	budget    string
 	requestID string
 	startedAt time.Time
+	maxTTFT   time.Duration
 }
 
 type outcomeKind int
@@ -162,7 +165,7 @@ func (s *Server) attemptCandidatesOpt(st *serverState, ctx context.Context, w ht
 		attempts++
 		lastCand = cand
 		attemptStart := time.Now()
-		meta := responseMeta{chosen: cand, attempts: attempts, cost: reserved, budget: alias.Budget, requestID: requestID, startedAt: startedAt}
+		meta := responseMeta{chosen: cand, attempts: attempts, cost: reserved, budget: alias.Budget, requestID: requestID, startedAt: startedAt, maxTTFT: maxTTFTFor(alias, cand)}
 		out := s.runCandidate(st, ctx, w, prov, key, mdl, req, stream, meta, remaining)
 		route := routeLabel(st.cfg.ProxyFor(prov))
 		attemptDurationMS := time.Since(attemptStart).Milliseconds()
@@ -174,16 +177,20 @@ func (s *Server) attemptCandidatesOpt(st *serverState, ctx context.Context, w ht
 			s.noteCandidateSuccess(alias, cand)
 			streamBreak := false
 			breakClass := ""
-			if out.err != nil && !out.clientAbort && ctx.Err() == nil && !errors.Is(out.err, context.Canceled) {
-				streamBreak = true
-				breakClass = retryableFailureClass(out.err)
-				if breakClass == failureClassCanceled {
-					breakClass = upstreamErrorReason
-				}
-				s.stats.recordStreamBreak(aliasName, cand.provider)
-				s.noteStreamBreak(alias, cand, breakClass)
-			}
+			breakCause := ""
 			if out.err != nil {
+				breakCause = classifyStreamBreakCause(out.err, out.clientAbort, ctx.Err())
+				if breakCause == "client_cancel" {
+					s.stats.recordClientCancel(aliasName, cand.provider)
+				} else {
+					streamBreak = true
+					breakClass = retryableFailureClass(out.err)
+					if breakClass == failureClassCanceled {
+						breakClass = upstreamErrorReason
+					}
+					s.stats.recordStreamBreak(aliasName, cand.provider, breakCause)
+					s.noteStreamBreak(alias, cand, breakClass)
+				}
 				msg := "response write failed"
 				if stream {
 					msg = "stream ended with error after first byte"
@@ -191,14 +198,15 @@ func (s *Server) attemptCandidatesOpt(st *serverState, ctx context.Context, w ht
 				logger.Warn(msg,
 					"request_id", requestID, "alias", aliasName,
 					"provider", cand.provider, "model", cand.model,
-					"stream_break", streamBreak, "class", breakClass, "err", out.err.Error())
+					"stream_break", streamBreak, "stream_break_cause", breakCause,
+					"class", breakClass, "err", out.err.Error())
 			}
 			return attemptResult{
 				success: true, status: http.StatusOK, chosen: cand, attempts: attempts,
 				stream: stream, usage: out.usage, relayedBytes: out.relayedBytes,
 				outputChars: out.outputChars, err: out.err, ttftMS: out.ttftMS,
 				badToolCalls: out.badToolCalls, route: route,
-				streamBreak: streamBreak, lastErrorClass: breakClass,
+				streamBreak: streamBreak, streamBreakCause: breakCause, lastErrorClass: breakClass,
 			}
 		case outcomeRetryable:
 			s.stats.recordAttempt(cand.provider, false)
@@ -351,6 +359,52 @@ func otherProvidersFirst(pending []candidate, failedProvider string) []candidate
 		}
 	}
 	return append(other, same...)
+}
+
+// maxTTFTFor resolves the per-candidate or per-alias first-token deadline.
+// Pool entries override the alias setting; zero keeps server defaults.
+func maxTTFTFor(alias *config.Alias, cand candidate) time.Duration {
+	if alias == nil {
+		return 0
+	}
+	sec := alias.MaxTTFTSec
+	for _, e := range alias.Pool {
+		if e.Provider == cand.provider && e.Model == cand.model {
+			if e.MaxTTFTSec > 0 {
+				sec = e.MaxTTFTSec
+			}
+			break
+		}
+	}
+	if sec <= 0 {
+		return 0
+	}
+	return time.Duration(sec) * time.Second
+}
+
+// classifyStreamBreakCause splits mid-stream errors into client-initiated stops
+// and upstream failures. Only non-client causes count as real stream breaks.
+func classifyStreamBreakCause(err error, clientAbort bool, ctxErr error) string {
+	if clientAbort || ctxErr != nil || errors.Is(err, context.Canceled) {
+		return "client_cancel"
+	}
+	if err == nil {
+		return ""
+	}
+	msg := strings.ToLower(err.Error())
+	switch {
+	case errors.Is(err, io.ErrUnexpectedEOF) || strings.Contains(msg, "unexpected eof"):
+		return "upstream_eof"
+	case strings.Contains(msg, "idle timeout"):
+		return "idle_timeout"
+	case strings.Contains(msg, "connection was forcibly closed"), strings.Contains(msg, "wsarecv"),
+		strings.Contains(msg, "reset by peer"), strings.Contains(msg, "econnreset"):
+		return "upstream_reset"
+	case strings.Contains(msg, "write"), strings.Contains(msg, "broken pipe"):
+		return "write_error"
+	default:
+		return "other"
+	}
 }
 
 func providerOf(st *serverState, name string) *config.Provider {
@@ -514,7 +568,9 @@ func (s *Server) runCandidate(st *serverState, ctx context.Context, w http.Respo
 	}
 	if stream {
 		firstTimeout := time.Duration(st.cfg.Server.FirstTokenTimeoutSec) * time.Second
-		if remaining > 0 && remaining < firstTimeout {
+		if meta.maxTTFT > 0 {
+			firstTimeout = meta.maxTTFT
+		} else if remaining > 0 && remaining < firstTimeout {
 			firstTimeout = remaining
 		}
 		idleTimeout := time.Duration(st.cfg.Server.StreamIdleTimeoutSec) * time.Second

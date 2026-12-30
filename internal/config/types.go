@@ -71,6 +71,7 @@ type LoggingConfig struct {
 	Format         string `yaml:"format"`
 	LogTokensCount bool   `yaml:"log_tokens_count"`
 	LogSpending    bool   `yaml:"log_spending"`
+	EventsFile     string `yaml:"events_file"` // optional JSONL event log path
 }
 
 // BudgetGuardConfig controls pre-request reservation, caps and ledger storage.
@@ -233,6 +234,7 @@ type Alias struct {
 	Budget                  string         `yaml:"budget"`
 	ExplicitOnly            bool           `yaml:"explicit_only"`
 	ReserveMaxOutputTokens  int            `yaml:"reserve_max_output_tokens"`
+	MaxTTFTSec              int            `yaml:"max_ttft_sec"`
 	ContextWindow           int            `yaml:"context_window"`
 	MaxOutputTokens         int            `yaml:"max_output_tokens"`
 	Sticky                  StickyConfig   `yaml:"sticky"`
@@ -246,9 +248,10 @@ type Alias struct {
 
 // PoolEntry is one provider/model candidate in a pool, ordered by priority.
 type PoolEntry struct {
-	Provider string `yaml:"provider"`
-	Model    string `yaml:"model"`
-	Priority int    `yaml:"priority"`
+	Provider   string `yaml:"provider"`
+	Model      string `yaml:"model"`
+	Priority   int    `yaml:"priority"`
+	MaxTTFTSec int    `yaml:"max_ttft_sec"`
 }
 
 // StickyConfig controls per-conversation model pinning.

@@ -18,6 +18,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	}
 	st := s.currentState()
 	aliases, providers, _, unexpected, badTool, quotaExhausted, uptime, streamBreaks := s.stats.snapshot()
+	extras := s.stats.snapshotExtras()
 	cooldowns := s.getHealth().snapshot()
 	providerCooldowns := s.getHealth().providerCooldownSnapshot()
 	keys := s.keyPoolSnapshot(st.cfg)
@@ -38,8 +39,45 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	p.sample("librewrap_bad_tool_json_total", "", float64(badTool))
 	p.header("librewrap_quota_exhausted_total", "Provider quota exhaustion events.", "counter")
 	p.sample("librewrap_quota_exhausted_total", "", float64(quotaExhausted))
-	p.header("librewrap_stream_breaks_total", "Streams that ended with an error after the first byte.", "counter")
-	p.sample("librewrap_stream_breaks_total", "", float64(streamBreaks))
+	p.header("librewrap_stream_breaks_total", "Streams that ended with an error after the first byte, by cause.", "counter")
+	seenCauses := map[string]bool{}
+	for _, cause := range streamBreakCauseNames {
+		seenCauses[cause] = true
+		p.sample("librewrap_stream_breaks_total", labelSet("cause", cause), float64(extras.StreamBreakCauses[cause]))
+	}
+	for _, cause := range sortedMapKeys(extras.StreamBreakCauses) {
+		if !seenCauses[cause] {
+			p.sample("librewrap_stream_breaks_total", labelSet("cause", cause), float64(extras.StreamBreakCauses[cause]))
+		}
+	}
+	p.header("librewrap_stream_breaks_real_total", "Streams that ended with a non-client error after the first byte.", "counter")
+	p.sample("librewrap_stream_breaks_real_total", "", float64(streamBreaks))
+	p.header("librewrap_cached_prompt_tokens_total", "Prompt tokens reported as cache hits by upstream usage.", "counter")
+	p.sample("librewrap_cached_prompt_tokens_total", "", float64(extras.CachedPromptTokensTotal))
+	p.header("librewrap_sticky_source_total", "Sticky session key resolutions by source.", "counter")
+	for _, source := range sortedMapKeys(extras.StickySources) {
+		p.sample("librewrap_sticky_source_total", labelSet("source", source), float64(extras.StickySources[source]))
+	}
+	p.header("librewrap_config_reloads_total", "Config reload outcomes.", "counter")
+	for _, result := range []string{"ok", "rejected", "skipped"} {
+		p.sample("librewrap_config_reloads_total", labelSet("result", result), float64(extras.Reloads[result]))
+	}
+	_, topShare := providerTop1(providers)
+	p.header("librewrap_provider_top1_share", "Share of successful provider requests handled by the busiest provider.", "gauge")
+	p.sample("librewrap_provider_top1_share", "", topShare)
+	p.header("librewrap_provider_client_cancels_total", "Client-initiated stream cancellations per provider.", "counter")
+	for _, name := range sortedMapKeys(providers) {
+		p.sample("librewrap_provider_client_cancels_total", labelSet("provider", name), float64(providers[name].ClientCancels))
+	}
+	p.header("librewrap_provider_client_cancel_ratio", "Client cancellations divided by successful provider requests.", "gauge")
+	for _, name := range sortedMapKeys(providers) {
+		c := providers[name]
+		ratio := 0.0
+		if c.Requests > 0 {
+			ratio = float64(c.ClientCancels) / float64(c.Requests)
+		}
+		p.sample("librewrap_provider_client_cancel_ratio", labelSet("provider", name), ratio)
+	}
 
 	writeCounterMetrics(&p, "librewrap_alias", "alias", aliases, currency)
 	writeCounterMetrics(&p, "librewrap_provider", "provider", providers, currency)
@@ -118,6 +156,7 @@ func writeCounterMetrics(p *promWriter, prefix, labelName string, m map[string]c
 		{"_attempts_total", "Upstream attempts.", func(c counters) float64 { return float64(c.Attempts) }, false},
 		{"_prompt_tokens_total", "Prompt tokens.", func(c counters) float64 { return float64(c.PromptTokens) }, false},
 		{"_completion_tokens_total", "Completion tokens.", func(c counters) float64 { return float64(c.CompletionTokens) }, false},
+		{"_cached_prompt_tokens_total", "Prompt tokens reported as cache hits.", func(c counters) float64 { return float64(c.CachedPromptTokens) }, false},
 		{"_cost_total", "Reported upstream cost in ledger currency.", func(c counters) float64 { return c.Cost }, true},
 		{"_rate_limits_total", "429 rate-limit responses.", func(c counters) float64 { return float64(c.RateLimits) }, false},
 		{"_ttft_seconds_sum", "Sum of time-to-first-token in seconds.", func(c counters) float64 { return float64(c.TTFTSumMS) / 1000 }, false},
@@ -125,7 +164,8 @@ func writeCounterMetrics(p *promWriter, prefix, labelName string, m map[string]c
 		{"_bad_tool_json_total", "Bad tool-call JSON validations.", func(c counters) float64 { return float64(c.BadToolJSON) }, false},
 		{"_unexpected_cost_total", "Unexpected cost reports on zero-cost pool models.", func(c counters) float64 { return float64(c.UnexpectedCost) }, false},
 		{"_quota_exhausted_total", "Provider quota exhaustion events.", func(c counters) float64 { return float64(c.QuotaExhausted) }, false},
-		{"_stream_breaks_total", "Streams that ended with an error after the first byte.", func(c counters) float64 { return float64(c.StreamBreaks) }, false},
+		{"_stream_breaks_total", "Streams that ended with a non-client error after the first byte.", func(c counters) float64 { return float64(c.StreamBreaks) }, false},
+		{"_client_cancels_total", "Client-initiated stream cancellations.", func(c counters) float64 { return float64(c.ClientCancels) }, false},
 	}
 	for _, family := range families {
 		name := prefix + family.suffix

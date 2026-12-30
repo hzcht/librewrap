@@ -42,6 +42,7 @@ type requestLog struct {
 	badToolJSON        int
 	route              string
 	streamBreak        bool
+	streamBreakCause   string
 	lastErrorClass     string
 	lastUpstreamStatus int
 }
@@ -111,6 +112,7 @@ func (s *Server) planChat(st *serverState, w http.ResponseWriter, r *http.Reques
 	}
 	stream, _ := req["stream"].(bool)
 	sessionKey, source := s.stickySessionKey(alias, r, req)
+	s.stats.recordStickySource(source)
 	if source != "disabled" && source != "none" {
 		if _, loaded := s.stickySources.LoadOrStore(modelName, true); !loaded {
 			logger.Info("sticky session key source", "request_id", requestID, "alias", modelName, "source", source)
@@ -281,6 +283,7 @@ func (s *Server) finishChat(st *serverState, logger *slog.Logger, start time.Tim
 	s.recordOutcome(st, start, requestID, plan, res, promptToks, completionToks, actual)
 	s.stats.recordProviderUsage(res.chosen.provider, promptToks, completionToks, actual)
 	s.stats.recordProviderTTFT(res.chosen.provider, res.ttftMS)
+	s.stats.recordCachedTokens(plan.aliasName, res.chosen.provider, res.usage.cachedPromptTokens())
 
 	if plan.alias.Type == "pool" && mdl != nil && !mdl.Paid() && res.usage != nil && res.usage.Cost != nil && *res.usage.Cost > 0 {
 		amount := *res.usage.Cost
@@ -309,8 +312,8 @@ func (s *Server) finishChat(st *serverState, logger *slog.Logger, start time.Tim
 		attempts: res.attempts, chosen: res.chosen,
 		promptTokens: &promptToks, completionTokens: &completionToks, cost: actual, status: res.status,
 		ttftMS: res.ttftMS, badToolJSON: res.badToolCalls, route: res.route,
-		streamBreak: res.streamBreak, lastErrorClass: res.lastErrorClass,
-		lastUpstreamStatus: res.lastUpstreamStatus,
+		streamBreak: res.streamBreak, streamBreakCause: res.streamBreakCause,
+		lastErrorClass: res.lastErrorClass, lastUpstreamStatus: res.lastUpstreamStatus,
 	})
 }
 
@@ -323,7 +326,9 @@ func (s *Server) recordOutcome(st *serverState, start time.Time, requestID strin
 		Attempts: res.attempts, Status: res.status, ErrorCode: res.errorCode,
 		TTFTMS: res.ttftMS, DurationMS: time.Since(start).Milliseconds(),
 		PromptTokens: int64(promptToks), CompletionTokens: int64(completionToks),
-		Cost: cost, Route: res.route, StreamBreak: res.streamBreak,
+		CachedPromptTokens: int64(res.usage.cachedPromptTokens()),
+		Cost:               cost, Route: res.route, StreamBreak: res.streamBreak,
+		StreamBreakCause: res.streamBreakCause,
 	})
 }
 
@@ -388,6 +393,9 @@ func (s *Server) logRequest(st *serverState, logger *slog.Logger, start time.Tim
 	}
 	if entry.streamBreak {
 		attrs = append(attrs, "stream_break", true)
+	}
+	if entry.streamBreakCause != "" {
+		attrs = append(attrs, "stream_break_cause", entry.streamBreakCause)
 	}
 	if entry.lastErrorClass != "" {
 		attrs = append(attrs, "last_error_class", entry.lastErrorClass)

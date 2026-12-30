@@ -58,6 +58,9 @@ logging:
   format: "json"      # json | console
   log_tokens_count: true
   log_spending: true
+  # Optional JSONL event log teed alongside stderr (e.g. "./data/events.jsonl").
+  # Contains the same structured events; keys, prompts and bodies are never logged.
+  # events_file: "./data/events.jsonl"
 
 budget_guard:
   currency: "RUB"
@@ -261,10 +264,14 @@ aliases:
   # parked until reset and skipped for the rest of the request.
   librewrap/free:
     type: "pool"
-    # round_robin | priority | balanced. balanced spreads new sessions across
-    # least-used providers/models within each priority tier (sticky pins stay
-    # first); balances use UTC-day attempt counters.
+    # round_robin | priority | balanced | latency. balanced spreads new sessions
+    # across least-used providers/models within each priority tier (sticky pins stay
+    # first); balances use UTC-day attempt counters. latency orders by observed
+    # average provider TTFT (unknown providers stay after measured ones).
     strategy: "balanced"
+    # Optional first-token wait override (seconds), independent of failover_deadline_sec;
+    # also accepted per pool entry. Useful for slow reasoning models.
+    # max_ttft_sec: 30
     budget_guard_enforced: false
     sticky:
       enabled: true

@@ -378,6 +378,7 @@ func watchConfigInterval(ctx context.Context, cfgPath, envPath string, srv *prox
 		lastTried = sig
 		newCfg, err := loadConfigFresh(cfgPath, envPath)
 		if err != nil {
+			srv.RecordReloadError(err)
 			logger.Warn("config reload rejected", "op", "reload", "source", "watcher", "error", err.Error())
 			continue
 		}

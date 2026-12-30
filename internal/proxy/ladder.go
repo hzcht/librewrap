@@ -19,6 +19,7 @@ import (
 func (s *Server) handleLadderChat(st *serverState, w http.ResponseWriter, r *http.Request, req map[string]any, rawBody []byte, logger *slog.Logger, start time.Time, requestID, ladderName string, ladder *config.Alias) {
 	stream, _ := req["stream"].(bool)
 	sessionKey, source := s.stickySessionKey(ladder, r, req)
+	s.stats.recordStickySource(source)
 	if source != "disabled" && source != "none" {
 		if _, loaded := s.stickySources.LoadOrStore(ladderName, true); !loaded {
 			logger.Info("sticky session key source", "request_id", requestID, "alias", ladderName, "source", source)

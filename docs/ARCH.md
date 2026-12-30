@@ -43,13 +43,13 @@ cmd/librewrap  ──►  internal/proxy  ──►  internal/config
 
 | Package | Responsibility |
 |---|---|
-| `cmd/librewrap` | Flags (`--config`, `--env-file`, `--pid-file`, `--dry-run`, `--stats`), subcommands `serve`, `probe`, `doctor`, `opencode-config`, `init --opencode`, `migrate-budgets`, `route`, `estimate`, `quotas`, `savings`, `stop`, `restart`; PID file, config watcher, reload loader, state flush hook, serve lifecycle. |
+| `cmd/librewrap` | Flags (`--config`, `--env-file`, `--pid-file`, `--dry-run`, `--stats`), subcommands `serve`, `probe`, `doctor`, `opencode-config`, `init --opencode`, `migrate-budgets`, `route`, `estimate`, `quotas`, `savings`, `drill [--tier cheap|local|all]`, `stop`, `restart`; PID file, config watcher, reload loader, state flush hook, optional `logging.events_file` JSONL tee, serve lifecycle. |
 | `internal/config` | Strict YAML, `${ENV}` expansion (with injectable lookup), defaults, validation (proxy routes, capabilities, `api_keys`, provider quotas, strategies, named budgets, ladders, `param_dialect`, reload-safe lookup), alias listing. |
 | `internal/netx` | Upstream HTTP transports with explicit proxy routing (`proxy.url`, per-provider `proxy_url`). |
 | `internal/budget` | Ledger v2 Reserve/Commit guard: legacy global caps plus named budgets (`budget_guard.budgets`), durable `pending` reservations with fsync + atomic rename and startup reconciliation; live `UpdateLimits`/`SetBudgets`/`SetDayBoundary`. |
-| `internal/proxy` | Routes, auth, raw JSON pass-through, candidate selection (`balanced`/round-robin/priority), ladder escalation (`ladder.go`), named-budget reservation in `handler.go`, health/cooldowns, proactive provider guards, failover/deadline, quota classification, multi-key rotation, concurrency caps, SSE relay, usage extraction, response headers, `/stats` (including `named_budgets` and passive rate hints), `/admin/*`, persistent state snapshot (`state.go`), request logs. |
+| `internal/proxy` | Routes, auth, raw JSON pass-through, candidate selection (`balanced`/`latency`/round-robin/priority), ladder escalation (`ladder.go`), named-budget reservation in `handler.go`, health/cooldowns, proactive provider guards, failover/deadline, quota classification, multi-key rotation, concurrency caps, SSE relay, usage extraction (including cached prompt tokens), response headers, `/stats` (including `named_budgets`, passive rate hints, cause-split stream breaks, reload status and top-1 concentration), `/admin/*`, persistent state snapshot (`state.go`), request logs. |
 | `internal/probe` | CLI probe of zero-cost models (`--tools`, `--stream`); skips paid models; JSON/table output. |
-| `internal/doctor` | Read-only diagnostics: config/env names, `GET /models` per provider, local `/healthz` + `/stats`, budget, opencode.jsonc baseURL/alias/limit checks, metadata warnings, stale-binary check. |
+| `internal/doctor` | Read-only diagnostics: config/env names, `GET /models` per provider, local `/healthz` + `/stats`, budget, cold-reserve warnings for unused pool candidates, opencode.jsonc baseURL/alias/limit checks, metadata warnings, stale-binary check. |
 | `internal/envfile` | `KEY=VALUE` parser: `Load` (existing env wins) and `ReadMap` (fresh map for reload/doctor). |
 
 ## Request flow (`POST /v1/chat/completions`)
@@ -62,18 +62,22 @@ cmd/librewrap  ──►  internal/proxy  ──►  internal/config
 3. Resolve alias (404 `model_not_found`).
 4. Compute sticky key: configured header, body `prompt_cache_key`/`user`,
    `metadata.session_id`/`conversation_id`, conversation fingerprint (with lineage
-   match across compaction), then client hash. Source names are logged once per alias.
+   match across compaction), then client hash. Source names are logged once per alias
+   and counted per request in `/stats.sticky_source_counts` and
+   `librewrap_sticky_source_total{source=...}`.
 5. Candidate selection:
    - Sticky pin moves to the front when present; otherwise `round_robin` rotates
-     candidates, `priority` keeps config order, and `balanced` later orders within
+     candidates, `priority` keeps config order, `balanced` later orders within
      each priority tier by highest remaining proactive quota fraction, then fewest
-     UTC-day provider attempts, fewest model attempts, stable config order.
+     UTC-day provider attempts, fewest model attempts, stable config order, and
+     `latency` orders by lowest observed average provider TTFT (providers without
+     samples stay after measured ones in config order).
    - For pools with `pool_health` enabled, drop cooling candidates; if none remain
      return 429/502 with `Retry-After` from the earliest cooldown and skip upstream.
    - Drop providers over their proactive `max_requests_per_minute`/
      `max_requests_per_day` guard; if all are blocked return 429
      `free_pool_exhausted` with `Retry-After` (earliest reset) and `attempts=0`.
-   - Apply `balanced` ordering (skipped for the pinned first entry), then
+   - Apply `balanced`/`latency` ordering (skipped for the pinned first entry), then
      `fallback_policy.max_retries` (nil = all), then soft-deprioritize providers with
      a recent 429/401/403/5xx/transport issue for 30s without removing candidates.
    - `planChat` filters by technical capabilities (tools support when the request has
@@ -116,14 +120,18 @@ cmd/librewrap  ──►  internal/proxy  ──►  internal/config
      unless the provider is skipped entirely (401/403/quota).
    - Stream: wait for the first meaningful SSE `data:` line (comments, keepalives,
      blank lines, non-data lines and `[DONE]` do not count) within
-     `min(first_token_timeout_sec, remaining failover deadline)`. Fail before headers
-     and the next candidate is tried; after the first write errors pass through and
-     the failover deadline no longer applies. After the first chunk each read is
-     bounded by the model's `stream_idle_timeout_sec` when set, else
+     `min(first_token_timeout_sec, remaining failover deadline)`. An alias or pool
+     entry `max_ttft_sec > 0` overrides this wait (pool entry wins over alias) and is
+     not clipped by the failover deadline, for slow reasoning models. Fail before
+     headers and the next candidate is tried; after the first write errors pass
+     through and the failover deadline no longer applies. After the first chunk each
+     read is bounded by the model's `stream_idle_timeout_sec` when set, else
      `server.stream_idle_timeout_sec`; an idle timeout closes the stream without
-     retrying. Non-client mid-stream errors (excluding `context canceled` and client
-     write failures) emit a structured warning and increment `stream_breaks`; 2
-     breaks within 10 minutes cool the candidate down (`timeout`/`upstream_error`).
+     retrying. Mid-stream errors are classified by cause (`client_cancel`,
+     `upstream_eof`, `upstream_reset`, `idle_timeout`, `write_error`, `other`);
+     non-client breaks increment real `stream_breaks` by cause and 2 breaks within
+     10 minutes cool the candidate down (`timeout`/`upstream_error`). Client stops
+     increment `client_cancels` and the per-provider cancel ratio instead.
    - Before writing, set `X-Librewrap-Provider`, `X-Librewrap-Model`, `X-Librewrap-Attempts`,
      `X-Librewrap-Cost` (reserved estimate), `X-Librewrap-Tier` (budget name, `free`,
      `auto` or `direct`), `X-Librewrap-Escalated`/`X-Librewrap-Escalation-Reason`
@@ -196,9 +204,14 @@ Escalation reasons are restricted by `escalate_on` (default `pool_exhausted`,
   identical configs are skipped (`config reload skipped`, `no_changes`), successful
   reloads log changed top-level sections, and rejected configs keep the old state
   until the next change. Reload reads `.env` fresh (file wins over process env) so
-  rotated keys apply; startup keeps existing-env-wins semantics.
+  rotated keys apply; startup keeps existing-env-wins semantics. Reload outcomes
+  are counted as `ok`/`rejected`/`skipped` in `librewrap_config_reloads_total` and
+  `/stats.config_reloads`; the latest rejection reason is retained in
+  `/stats.last_reload.last_error` (cleared on success).
 - All lifecycle logs are JSON/console through slog; shutdown timeout is logged as a
   warning and remaining connections are force-closed instead of printing plain text.
+  Optional `logging.events_file` appends the same structured records as JSONL to a
+  local file (mode 0600) while keeping the primary stderr output.
 - With `server.state_file` set, `New` loads the operational snapshot (missing,
   corrupt or unsupported version logged and ignored; expired entries dropped) and
   `serve` runs a 30s dirty-flush loop plus a final flush on shutdown. Persisted:
@@ -214,27 +227,34 @@ Escalation reasons are restricted by `escalate_on` (default `pool_exhausted`,
 Assembled per request: `uptime_sec`, `version`, `started_at`, `config_loaded_at`,
 `budget` from `Guard.Status()`, `named_budgets` (per named budget spend, limits and
 reservations), comparable alias/provider counters (`requests`,
-`errors`, `attempts`, tokens, cost, `rate_limits`, TTFT sums/count, `bad_tool_json`,
-`unexpected_cost`, `quota_exhausted`, `stream_breaks`), sorted cooldowns (including
-`reason` and `cooling_until`), `provider_cooldowns` (active provider-wide quota/
-key-invalid cooldowns), `provider_usage` (proactive quota limits/usage/reset
-countdowns plus passive `rate_limit_remaining`/`rate_limit_reset` hints), newest-first
-50-entry `recent_requests` ring (no bodies/keys,
-includes `stream_break`), `unexpected_cost` totals, `bad_tool_json_total`,
-`quota_exhausted_total`, `stream_breaks_total` and `provider_keys` (total/cooling
-counts only). Access is loopback-only when `server.api_key` is unset, otherwise
-bearer-protected. `/stats`, `/metrics` and `/admin/*` share the same access rule
-and never mutate config, budget or counters.
+`errors`, `attempts`, tokens, `cached_prompt_tokens`, cost, `rate_limits`, TTFT
+sums/count, `bad_tool_json`, `unexpected_cost`, `quota_exhausted`, `stream_breaks`,
+`client_cancels`), sorted cooldowns (including `reason` and `cooling_until`),
+`provider_cooldowns` (active provider-wide quota/key-invalid cooldowns),
+`provider_usage` (proactive quota limits/usage/reset countdowns plus passive
+`rate_limit_remaining`/`rate_limit_reset` hints), newest-first 50-entry
+`recent_requests` ring (no bodies/keys, includes `stream_break` and
+`stream_break_cause`), `unexpected_cost` totals, `bad_tool_json_total`,
+`quota_exhausted_total`, `stream_breaks_total` (non-client breaks),
+`stream_breaks_by_cause`, `client_cancels_total`, `cached_prompt_tokens_total`,
+`sticky_source_counts`, `config_reloads`/`last_reload`, `provider_top1`/
+`provider_top1_share` and `provider_keys` (total/cooling counts only). Access is
+loopback-only when `server.api_key` is unset, otherwise bearer-protected. `/stats`,
+`/metrics` and `/admin/*` share the same access rule and never mutate config,
+budget or counters.
 
 ## Metrics endpoint (`GET /metrics`)
 
 Prometheus text exposition (`text/plain; version=0.0.4`) built from the same
 snapshot as `/stats`, read-only under the same loopback/bearer rule. Families:
 `librewrap_build_info`, `librewrap_uptime_seconds`, global unexpected-cost/bad-tool/
-quota-exhausted/stream-break totals, per-alias and per-provider request/error/
-attempt/token/cost/TTFT counters, provider key pool totals/cooling, active
-candidate and provider cooldowns with retry-after seconds, provider proactive
-quota usage/limits/reset countdowns, global and named budget spend/reserved/limits.
+quota-exhausted/stream-break totals (`stream_breaks_total` labeled by `cause` plus
+unlabeled `stream_breaks_real_total`), cached prompt token total, sticky-source
+counts, config reload outcomes, `provider_top1_share`, per-alias and per-provider
+request/error/attempt/token/cached-token/cost/TTFT counters, per-provider client
+cancel totals and ratios, provider key pool totals/cooling, active candidate and
+provider cooldowns with retry-after seconds, provider proactive quota
+usage/limits/reset countdowns, global and named budget spend/reserved/limits.
 Labels escape backslashes, newlines and quotes; no keys, bodies or prompts are
 included.
 

@@ -13,40 +13,46 @@ import (
 
 const recentRequestLimit = 50
 
+var streamBreakCauseNames = []string{"client_cancel", "upstream_eof", "upstream_reset", "idle_timeout", "write_error", "other"}
+
 // counters holds cumulative in-memory request metrics for one alias or provider.
 // All fields stay comparable so tests can compare a zero counters value.
 type counters struct {
-	Requests         int64   `json:"requests"`
-	Errors           int64   `json:"errors"`
-	Attempts         int64   `json:"attempts"`
-	PromptTokens     int64   `json:"prompt_tokens"`
-	CompletionTokens int64   `json:"completion_tokens"`
-	Cost             float64 `json:"cost"`
-	RateLimits       int64   `json:"rate_limits"`
-	TTFTSumMS        int64   `json:"ttft_ms_sum"`
-	TTFTCount        int64   `json:"ttft_count"`
-	BadToolJSON      int64   `json:"bad_tool_json"`
-	UnexpectedCost   int64   `json:"unexpected_cost"`
-	QuotaExhausted   int64   `json:"quota_exhausted"`
-	StreamBreaks     int64   `json:"stream_breaks"`
+	Requests           int64   `json:"requests"`
+	Errors             int64   `json:"errors"`
+	Attempts           int64   `json:"attempts"`
+	PromptTokens       int64   `json:"prompt_tokens"`
+	CompletionTokens   int64   `json:"completion_tokens"`
+	CachedPromptTokens int64   `json:"cached_prompt_tokens"`
+	Cost               float64 `json:"cost"`
+	RateLimits         int64   `json:"rate_limits"`
+	TTFTSumMS          int64   `json:"ttft_ms_sum"`
+	TTFTCount          int64   `json:"ttft_count"`
+	BadToolJSON        int64   `json:"bad_tool_json"`
+	UnexpectedCost     int64   `json:"unexpected_cost"`
+	QuotaExhausted     int64   `json:"quota_exhausted"`
+	StreamBreaks       int64   `json:"stream_breaks"`
+	ClientCancels      int64   `json:"client_cancels"`
 }
 
 type recentRequest struct {
-	TS               string  `json:"ts"`
-	RequestID        string  `json:"request_id"`
-	Alias            string  `json:"alias"`
-	Provider         string  `json:"provider,omitempty"`
-	Model            string  `json:"model,omitempty"`
-	Attempts         int     `json:"attempts"`
-	Status           int     `json:"status"`
-	ErrorCode        string  `json:"error_code,omitempty"`
-	TTFTMS           int64   `json:"ttft_ms"`
-	DurationMS       int64   `json:"duration_ms"`
-	PromptTokens     int64   `json:"prompt_tokens"`
-	CompletionTokens int64   `json:"completion_tokens"`
-	Cost             float64 `json:"cost"`
-	Route            string  `json:"route"`
-	StreamBreak      bool    `json:"stream_break,omitempty"`
+	TS                 string  `json:"ts"`
+	RequestID          string  `json:"request_id"`
+	Alias              string  `json:"alias"`
+	Provider           string  `json:"provider,omitempty"`
+	Model              string  `json:"model,omitempty"`
+	Attempts           int     `json:"attempts"`
+	Status             int     `json:"status"`
+	ErrorCode          string  `json:"error_code,omitempty"`
+	TTFTMS             int64   `json:"ttft_ms"`
+	DurationMS         int64   `json:"duration_ms"`
+	PromptTokens       int64   `json:"prompt_tokens"`
+	CompletionTokens   int64   `json:"completion_tokens"`
+	CachedPromptTokens int64   `json:"cached_prompt_tokens,omitempty"`
+	Cost               float64 `json:"cost"`
+	Route              string  `json:"route"`
+	StreamBreak        bool    `json:"stream_break,omitempty"`
+	StreamBreakCause   string  `json:"stream_break_cause,omitempty"`
 }
 
 type unexpectedCostStats struct {
@@ -71,17 +77,42 @@ type statsTracker struct {
 	recentNext int
 	recentLen  int
 
-	badToolJSONTotal    int64
-	unexpectedCost      unexpectedCostStats
-	quotaExhaustedTotal int64
-	streamBreaksTotal   int64
+	badToolJSONTotal        int64
+	unexpectedCost          unexpectedCostStats
+	quotaExhaustedTotal     int64
+	streamBreaksTotal       int64
+	streamBreakCauses       map[string]int64
+	clientCancelsTotal      int64
+	cachedPromptTokensTotal int64
+	stickySources           map[string]int64
+	reloads                 map[string]int64
+	lastReloadError         string
+	lastReloadAt            time.Time
+}
+
+type statsExtras struct {
+	StreamBreakCauses       map[string]int64
+	StickySources           map[string]int64
+	Reloads                 map[string]int64
+	LastReloadError         string
+	LastReloadAt            time.Time
+	ClientCancelsTotal      int64
+	CachedPromptTokensTotal int64
+}
+
+type reloadSummary struct {
+	LastError string `json:"last_error,omitempty"`
+	LastAt    string `json:"last_at,omitempty"`
 }
 
 func newStatsTracker(cfg *config.Config, now time.Time) *statsTracker {
 	t := &statsTracker{
-		started:   now,
-		aliases:   map[string]*counters{},
-		providers: map[string]*counters{},
+		started:           now,
+		aliases:           map[string]*counters{},
+		providers:         map[string]*counters{},
+		streamBreakCauses: map[string]int64{},
+		stickySources:     map[string]int64{},
+		reloads:           map[string]int64{},
 	}
 	for name := range cfg.Aliases {
 		t.aliases[name] = &counters{}
@@ -220,12 +251,103 @@ func (t *statsTracker) recordQuotaExhausted(provider string) {
 	t.quotaExhaustedTotal++
 }
 
-func (t *statsTracker) recordStreamBreak(alias, provider string) {
+func (t *statsTracker) recordStreamBreak(alias, provider, cause string) {
+	if cause == "" || cause == "client_cancel" {
+		cause = "other"
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.aliasCounterLocked(alias).StreamBreaks++
 	t.providerCounterLocked(provider).StreamBreaks++
 	t.streamBreaksTotal++
+	t.streamBreakCauses[cause]++
+}
+
+// recordClientCancel counts a client-initiated stream cancellation separately
+// from upstream stream breaks so dashboards can ignore normal client stops.
+func (t *statsTracker) recordClientCancel(alias, provider string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.aliasCounterLocked(alias).ClientCancels++
+	if provider != "" {
+		t.providerCounterLocked(provider).ClientCancels++
+	}
+	t.clientCancelsTotal++
+	t.streamBreakCauses["client_cancel"]++
+}
+
+func (t *statsTracker) recordCachedTokens(alias, provider string, tokens int) {
+	if tokens <= 0 {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	count := int64(tokens)
+	t.aliasCounterLocked(alias).CachedPromptTokens += count
+	if provider != "" {
+		t.providerCounterLocked(provider).CachedPromptTokens += count
+	}
+	t.cachedPromptTokensTotal += count
+}
+
+func (t *statsTracker) recordStickySource(source string) {
+	if source == "" || source == "disabled" {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.stickySources[source]++
+}
+
+func (t *statsTracker) recordReload(result, errMsg string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.reloads[result]++
+	t.lastReloadAt = time.Now().UTC()
+	switch result {
+	case "rejected":
+		t.lastReloadError = errMsg
+	case "ok":
+		t.lastReloadError = ""
+	}
+}
+
+func (t *statsTracker) snapshotExtras() statsExtras {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	causes := make(map[string]int64, len(t.streamBreakCauses))
+	for k, v := range t.streamBreakCauses {
+		causes[k] = v
+	}
+	sticky := make(map[string]int64, len(t.stickySources))
+	for k, v := range t.stickySources {
+		sticky[k] = v
+	}
+	reloads := make(map[string]int64, len(t.reloads))
+	for k, v := range t.reloads {
+		reloads[k] = v
+	}
+	return statsExtras{
+		StreamBreakCauses:       causes,
+		StickySources:           sticky,
+		Reloads:                 reloads,
+		LastReloadError:         t.lastReloadError,
+		LastReloadAt:            t.lastReloadAt,
+		ClientCancelsTotal:      t.clientCancelsTotal,
+		CachedPromptTokensTotal: t.cachedPromptTokensTotal,
+	}
+}
+
+func (t *statsTracker) providerAverageTTFT() map[string]float64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	out := make(map[string]float64, len(t.providers))
+	for name, c := range t.providers {
+		if c.TTFTCount > 0 {
+			out[name] = float64(c.TTFTSumMS) / float64(c.TTFTCount)
+		}
+	}
+	return out
 }
 
 func (t *statsTracker) snapshot() (map[string]counters, map[string]counters, []recentRequest, unexpectedCostStats, int64, int64, int64, int64) {
@@ -247,23 +369,31 @@ func (t *statsTracker) snapshot() (map[string]counters, map[string]counters, []r
 }
 
 type statsResponse struct {
-	UptimeSec           int64                           `json:"uptime_sec"`
-	Version             string                          `json:"version,omitempty"`
-	StartedAt           string                          `json:"started_at"`
-	ConfigLoadedAt      string                          `json:"config_loaded_at"`
-	Budget              budget.Status                   `json:"budget"`
-	NamedBudgets        map[string]budget.Status        `json:"named_budgets,omitempty"`
-	Aliases             map[string]counters             `json:"aliases"`
-	Providers           map[string]counters             `json:"providers"`
-	Cooldowns           []cooldownInfo                  `json:"cooldowns"`
-	RecentRequests      []recentRequest                 `json:"recent_requests"`
-	UnexpectedCost      unexpectedCostStats             `json:"unexpected_cost"`
-	BadToolJSONTotal    int64                           `json:"bad_tool_json_total"`
-	QuotaExhaustedTotal int64                           `json:"quota_exhausted_total"`
-	StreamBreaksTotal   int64                           `json:"stream_breaks_total"`
-	ProviderKeys        map[string]keyPoolInfo          `json:"provider_keys,omitempty"`
-	ProviderCooldowns   map[string]providerCooldownInfo `json:"provider_cooldowns,omitempty"`
-	ProviderUsage       map[string]providerQuotaInfo    `json:"provider_usage,omitempty"`
+	UptimeSec               int64                           `json:"uptime_sec"`
+	Version                 string                          `json:"version,omitempty"`
+	StartedAt               string                          `json:"started_at"`
+	ConfigLoadedAt          string                          `json:"config_loaded_at"`
+	Budget                  budget.Status                   `json:"budget"`
+	NamedBudgets            map[string]budget.Status        `json:"named_budgets,omitempty"`
+	Aliases                 map[string]counters             `json:"aliases"`
+	Providers               map[string]counters             `json:"providers"`
+	Cooldowns               []cooldownInfo                  `json:"cooldowns"`
+	RecentRequests          []recentRequest                 `json:"recent_requests"`
+	UnexpectedCost          unexpectedCostStats             `json:"unexpected_cost"`
+	BadToolJSONTotal        int64                           `json:"bad_tool_json_total"`
+	QuotaExhaustedTotal     int64                           `json:"quota_exhausted_total"`
+	StreamBreaksTotal       int64                           `json:"stream_breaks_total"`
+	ProviderKeys            map[string]keyPoolInfo          `json:"provider_keys,omitempty"`
+	ProviderCooldowns       map[string]providerCooldownInfo `json:"provider_cooldowns,omitempty"`
+	ProviderUsage           map[string]providerQuotaInfo    `json:"provider_usage,omitempty"`
+	CachedPromptTokensTotal int64                           `json:"cached_prompt_tokens_total"`
+	ClientCancelsTotal      int64                           `json:"client_cancels_total"`
+	StreamBreaksByCause     map[string]int64                `json:"stream_breaks_by_cause,omitempty"`
+	StickySources           map[string]int64                `json:"sticky_source_counts,omitempty"`
+	ConfigReloads           map[string]int64                `json:"config_reloads,omitempty"`
+	LastReload              *reloadSummary                  `json:"last_reload,omitempty"`
+	ProviderTop1            string                          `json:"provider_top1,omitempty"`
+	ProviderTop1Share       float64                         `json:"provider_top1_share"`
 }
 
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
@@ -272,27 +402,60 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	}
 	st := s.currentState()
 	aliases, providers, recent, unexpected, badTool, quota, uptime, streamBreaks := s.stats.snapshot()
+	extras := s.stats.snapshotExtras()
 	keys := s.keyPoolSnapshot(st.cfg)
 	h := s.getHealth()
-	writeJSON(w, http.StatusOK, statsResponse{
-		UptimeSec:           uptime,
-		Version:             Version,
-		StartedAt:           s.stats.started.UTC().Format(time.RFC3339),
-		ConfigLoadedAt:      st.loadedAt.UTC().Format(time.RFC3339),
-		Budget:              s.guard.Status(),
-		NamedBudgets:        s.guard.NamedStatuses(),
-		Aliases:             aliases,
-		Providers:           providers,
-		Cooldowns:           h.snapshot(),
-		RecentRequests:      recent,
-		UnexpectedCost:      unexpected,
-		BadToolJSONTotal:    badTool,
-		QuotaExhaustedTotal: quota,
-		StreamBreaksTotal:   streamBreaks,
-		ProviderKeys:        keys,
-		ProviderCooldowns:   h.providerCooldownSnapshot(),
-		ProviderUsage:       s.providerUsageSnapshot(st.cfg),
-	})
+	topProvider, topShare := providerTop1(providers)
+	resp := statsResponse{
+		UptimeSec:               uptime,
+		Version:                 Version,
+		StartedAt:               s.stats.started.UTC().Format(time.RFC3339),
+		ConfigLoadedAt:          st.loadedAt.UTC().Format(time.RFC3339),
+		Budget:                  s.guard.Status(),
+		NamedBudgets:            s.guard.NamedStatuses(),
+		Aliases:                 aliases,
+		Providers:               providers,
+		Cooldowns:               h.snapshot(),
+		RecentRequests:          recent,
+		UnexpectedCost:          unexpected,
+		BadToolJSONTotal:        badTool,
+		QuotaExhaustedTotal:     quota,
+		StreamBreaksTotal:       streamBreaks,
+		ProviderKeys:            keys,
+		ProviderCooldowns:       h.providerCooldownSnapshot(),
+		ProviderUsage:           s.providerUsageSnapshot(st.cfg),
+		CachedPromptTokensTotal: extras.CachedPromptTokensTotal,
+		ClientCancelsTotal:      extras.ClientCancelsTotal,
+		StreamBreaksByCause:     extras.StreamBreakCauses,
+		StickySources:           extras.StickySources,
+		ConfigReloads:           extras.Reloads,
+		ProviderTop1:            topProvider,
+		ProviderTop1Share:       topShare,
+	}
+	if !extras.LastReloadAt.IsZero() || extras.LastReloadError != "" {
+		rs := &reloadSummary{LastError: extras.LastReloadError}
+		if !extras.LastReloadAt.IsZero() {
+			rs.LastAt = extras.LastReloadAt.UTC().Format(time.RFC3339)
+		}
+		resp.LastReload = rs
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func providerTop1(providers map[string]counters) (string, float64) {
+	var total int64
+	var topName string
+	var topCount int64
+	for name, c := range providers {
+		total += c.Requests
+		if c.Requests > topCount || (c.Requests == topCount && c.Requests > 0 && (topName == "" || name < topName)) {
+			topName, topCount = name, c.Requests
+		}
+	}
+	if total == 0 || topName == "" {
+		return "", 0
+	}
+	return topName, float64(topCount) / float64(total)
 }
 
 // observabilityAllowed applies the shared loopback/API-key gate for /stats and

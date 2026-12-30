@@ -32,10 +32,10 @@ const (
 )
 
 // buildVersion is surfaced through /healthz and /stats; override with -ldflags.
-var buildVersion = "0.9.1"
+var buildVersion = "0.9.2"
 
 type cliOptions struct {
-	command          string // "", "serve", "probe", "doctor", "opencode-config", "init", "migrate-budgets", "route", "stop", "restart", "estimate", "quotas", "savings"
+	command          string // "", "serve", "probe", "doctor", "opencode-config", "init", "migrate-budgets", "route", "stop", "restart", "estimate", "quotas", "savings", "drill"
 	configPath       string
 	envPath          string
 	pidFile          string
@@ -54,6 +54,7 @@ type cliOptions struct {
 	opencodePath     string
 	routeFile        string
 	routeJSON        bool
+	drillTier        string
 }
 
 func main() {
@@ -83,6 +84,8 @@ func runWithOutput(args []string, stdout, stderr io.Writer) error {
 		return stopCommand(opts, stdout)
 	case "restart":
 		return restartCommand(opts, stdout)
+	case "drill":
+		return runDrill(stdout, opts.drillTier)
 	}
 	if opts.envPath != "" {
 		if err := envfile.Load(opts.envPath); err != nil {
@@ -164,6 +167,8 @@ func parseFlags(args []string) (cliOptions, error) {
 			return parseSimpleFlags("quotas", args[1:])
 		case "savings":
 			return parseSimpleFlags("savings", args[1:])
+		case "drill":
+			return parseDrillFlags(args[1:])
 		case "serve":
 			fs := flag.NewFlagSet("librewrap serve", flag.ContinueOnError)
 			var opts cliOptions
@@ -197,6 +202,16 @@ func parseEstimateFlags(args []string) (cliOptions, error) {
 	fs.StringVar(&opts.estimateFile, "file", "", "request JSON file to estimate")
 	fs.StringVar(&opts.estimateAlias, "alias", "", "alias name (default: all aliases)")
 	fs.BoolVar(&opts.estimateAllTiers, "all-tiers", false, "show every alias and all ladder tiers (overrides --alias)")
+	if err := fs.Parse(args); err != nil {
+		return cliOptions{}, err
+	}
+	return opts, nil
+}
+
+func parseDrillFlags(args []string) (cliOptions, error) {
+	fs := flag.NewFlagSet("librewrap drill", flag.ContinueOnError)
+	opts := cliOptions{command: "drill", drillTier: "all"}
+	fs.StringVar(&opts.drillTier, "tier", "all", "drill tier: cheap, local or all")
 	if err := fs.Parse(args); err != nil {
 		return cliOptions{}, err
 	}
@@ -353,6 +368,16 @@ func printStats(w io.Writer, guard *budget.Guard) error {
 
 func serve(cfg *config.Config, guard *budget.Guard, logger *slog.Logger, opts cliOptions, _ io.Writer) error {
 	proxy.Version = buildVersion
+	logger, eventsCloser, err := attachEventsFile(logger, cfg.Logging)
+	if err != nil {
+		return err
+	}
+	if eventsCloser != nil {
+		defer func() {
+			// NOERR: closing an append-only event log at shutdown has no recovery path.
+			_ = eventsCloser.Close()
+		}()
+	}
 	srv := proxy.New(cfg, guard, logger)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

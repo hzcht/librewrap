@@ -3,6 +3,42 @@
 Notable changes to librewrap. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions track `buildVersion` in `cmd/librewrap/main.go`.
 
+## [0.9.2] - 2026-12-30
+
+### Added
+
+- Stream-break observability: `librewrap_stream_breaks_total{cause=...}` splits
+  `client_cancel`, `upstream_eof`, `upstream_reset`, `idle_timeout`, `write_error`
+  and `other`; `librewrap_provider_client_cancel_ratio{provider}` exposes
+  client-stop rates per provider; `/stats` includes `stream_breaks_by_cause`,
+  `client_cancels_total` and per-provider/alias `client_cancels`.
+- `librewrap_provider_top1_share` gauge and `/stats.provider_top1_share`
+  measure concentration on the busiest provider.
+- Cached prompt token counters (`*_cached_prompt_tokens_total`), parsing
+  OpenAI `prompt_tokens_details.cached_tokens` and `cache_read_input_tokens`.
+- Sticky-source counters (`librewrap_sticky_source_total{source=...}`,
+  `/stats.sticky_source_counts`).
+- Config reload metrics (`librewrap_config_reloads_total{result=...}`) and
+  `/stats.config_reloads` + `last_reload{last_at,last_error}`; rejected reloads
+  record the reason.
+- Optional `logging.events_file` JSONL event log teed alongside normal logs.
+- Optional per-alias/pool-entry `max_ttft_sec` first-token deadline override and
+  the `latency` pool strategy (orders candidates by observed provider TTFT,
+  unknown providers keep config order after measured ones).
+- `librewrap drill [--tier cheap|local|all]`: in-process loopback drill of the
+  paid reserve -> commit path and keyless local tier without touching production
+  ledger/config.
+- `doctor` reports cold pool reserves (`cold_reserve: ... has 0 requests since
+  server start`).
+
+### Changed
+
+- `librewrap_stream_breaks_total` is now labeled by `cause`; the previous
+  unlabeled real-break total remains as `librewrap_stream_breaks_real_total`.
+- Field report and README statistics updated from the full 27-30 December log
+  (1318 completed requests, 98.0% success, 39 failover rescues, 142.0M prompt
+  tokens, 0.069 RUB spend).
+
 ## [0.9.1] - 2026-12-30
 
 ### Added

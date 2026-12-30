@@ -145,6 +145,26 @@ func (s *Server) sortBalanced(cands []candidate, alias *config.Alias, cfg *confi
 	})
 }
 
+// sortLatency orders candidates by observed average provider TTFT. Providers
+// without samples stay after measured ones and keep their config order.
+func (s *Server) sortLatency(cands []candidate) {
+	if len(cands) < 2 {
+		return
+	}
+	avgs := s.stats.providerAverageTTFT()
+	sort.SliceStable(cands, func(i, j int) bool {
+		ai, aok := avgs[cands[i].provider]
+		aj, ajok := avgs[cands[j].provider]
+		if aok != ajok {
+			return aok
+		}
+		if aok && ajok && ai != aj {
+			return ai < aj
+		}
+		return false
+	})
+}
+
 func (s *Server) quotaStateLocked(provider string, now time.Time) *providerQuotaState {
 	st := s.quotaStates[provider]
 	if st == nil {
