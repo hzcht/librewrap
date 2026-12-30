@@ -53,6 +53,8 @@ versions track `buildVersion` in `cmd/librewrap/main.go`.
 - CI pins gitleaks `v8.29.1` (legacy module path
   `github.com/zricethezav/gitleaks/v8`); `v8.30.1` fails `go install` with a
   module checksum mismatch against `sum.golang.org`.
+- `.gitattributes` forces LF line endings for Go and text files so `gofumpt -l .`
+  does not fail on the Windows CI runner after CRLF checkout.
 
 ### Changed
 
