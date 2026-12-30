@@ -36,7 +36,7 @@ versions track `buildVersion` in `cmd/librewrap/main.go`.
 - `librewrap_stream_breaks_total` is now labeled by `cause`; the previous
   unlabeled real-break total remains as `librewrap_stream_breaks_real_total`.
 - Field report and README statistics updated from the full 27-30 December log
-  (1318 completed requests, 98.0% success, 39 failover rescues, 142.0M prompt
+  (1319 completed requests, 98.0% success, 39 failover rescues, 142.2M prompt
   tokens, 0.069 RUB spend).
 
 ## [0.9.1] - 2026-12-30
