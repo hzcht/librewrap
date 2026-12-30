@@ -8,9 +8,9 @@ import (
 	"log/slog"
 	"os"
 
-	"librewrap/internal/budget"
-	"librewrap/internal/config"
-	"librewrap/internal/proxy"
+	"github.com/hzcht/librewrap/internal/budget"
+	"github.com/hzcht/librewrap/internal/config"
+	"github.com/hzcht/librewrap/internal/proxy"
 )
 
 func runRoute(w io.Writer, cfg *config.Config, guard *budget.Guard, file string, asJSON bool) error {

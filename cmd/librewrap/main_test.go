@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"librewrap/internal/config"
-	"librewrap/internal/probe"
+	"github.com/hzcht/librewrap/internal/config"
+	"github.com/hzcht/librewrap/internal/probe"
 )
 
 const testConfig = `

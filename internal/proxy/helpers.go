@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"librewrap/internal/config"
+	"github.com/hzcht/librewrap/internal/config"
 )
 
 const (

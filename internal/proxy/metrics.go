@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"librewrap/internal/budget"
+	"github.com/hzcht/librewrap/internal/budget"
 )
 
 // handleMetrics exposes Prometheus text metrics derived from the same snapshot

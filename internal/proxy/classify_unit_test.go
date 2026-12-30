@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"librewrap/internal/config"
+	"github.com/hzcht/librewrap/internal/config"
 )
 
 func TestClassifyFailure(t *testing.T) {

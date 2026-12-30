@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"librewrap/internal/config"
-	"librewrap/internal/doctor"
+	"github.com/hzcht/librewrap/internal/config"
+	"github.com/hzcht/librewrap/internal/doctor"
 )
 
 type cmdFailWriter struct{}

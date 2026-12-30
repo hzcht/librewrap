@@ -16,9 +16,9 @@ import (
 	"strings"
 	"time"
 
-	"librewrap/internal/config"
-	"librewrap/internal/envfile"
-	"librewrap/internal/proxy"
+	"github.com/hzcht/librewrap/internal/config"
+	"github.com/hzcht/librewrap/internal/envfile"
+	"github.com/hzcht/librewrap/internal/proxy"
 )
 
 const (

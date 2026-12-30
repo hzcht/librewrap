@@ -11,6 +11,7 @@ builds:
     goos:
       - windows
       - linux
+      - darwin
     goarch:
       - amd64
       - "386"
@@ -21,6 +22,10 @@ builds:
       - "7"
     ignore:
       - goos: windows
+        goarch: arm
+      - goos: darwin
+        goarch: "386"
+      - goos: darwin
         goarch: arm
     ldflags:
       - -s -w -X main.buildVersion={{.Version}}

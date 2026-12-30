@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"librewrap/internal/budget"
-	"librewrap/internal/config"
+	"github.com/hzcht/librewrap/internal/budget"
+	"github.com/hzcht/librewrap/internal/config"
 )
 
 func ladderTestYAML(freeURL, cheapURL, freeModelExtra, ladderExtra, tiers string, cheapDaily float64) string {

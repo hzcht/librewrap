@@ -7,8 +7,8 @@ import (
 	"sync"
 	"time"
 
-	"librewrap/internal/budget"
-	"librewrap/internal/config"
+	"github.com/hzcht/librewrap/internal/budget"
+	"github.com/hzcht/librewrap/internal/config"
 )
 
 const recentRequestLimit = 50

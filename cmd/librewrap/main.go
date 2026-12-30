@@ -17,12 +17,12 @@ import (
 	"syscall"
 	"time"
 
-	"librewrap/internal/budget"
-	"librewrap/internal/config"
-	"librewrap/internal/doctor"
-	"librewrap/internal/envfile"
-	"librewrap/internal/probe"
-	"librewrap/internal/proxy"
+	"github.com/hzcht/librewrap/internal/budget"
+	"github.com/hzcht/librewrap/internal/config"
+	"github.com/hzcht/librewrap/internal/doctor"
+	"github.com/hzcht/librewrap/internal/envfile"
+	"github.com/hzcht/librewrap/internal/probe"
+	"github.com/hzcht/librewrap/internal/proxy"
 )
 
 const (
@@ -32,7 +32,7 @@ const (
 )
 
 // buildVersion is surfaced through /healthz and /stats; override with -ldflags.
-var buildVersion = "0.9.0"
+var buildVersion = "0.9.1"
 
 type cliOptions struct {
 	command          string // "", "serve", "probe", "doctor", "opencode-config", "init", "migrate-budgets", "route", "stop", "restart", "estimate", "quotas", "savings"

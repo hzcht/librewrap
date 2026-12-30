@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"librewrap/internal/budget"
-	"librewrap/internal/config"
+	"github.com/hzcht/librewrap/internal/budget"
+	"github.com/hzcht/librewrap/internal/config"
 )
 
 func newFlowProxy(t *testing.T, yaml string) (*Server, *budget.Guard, *bytes.Buffer) {

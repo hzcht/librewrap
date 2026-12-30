@@ -13,7 +13,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"librewrap/internal/config"
+	"github.com/hzcht/librewrap/internal/config"
 )
 
 type budgetMigration struct {

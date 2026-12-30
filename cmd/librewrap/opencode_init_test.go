@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"librewrap/internal/config"
-	"librewrap/internal/jsonc"
+	"github.com/hzcht/librewrap/internal/config"
+	"github.com/hzcht/librewrap/internal/jsonc"
 )
 
 func initOpencodeTestYAML(listen string) string {

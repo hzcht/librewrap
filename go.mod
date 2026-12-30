@@ -1,4 +1,4 @@
-module librewrap
+module github.com/hzcht/librewrap
 
 go 1.27.5
 

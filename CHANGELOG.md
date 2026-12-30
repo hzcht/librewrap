@@ -3,6 +3,30 @@
 Notable changes to librewrap. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions track `buildVersion` in `cmd/librewrap/main.go`.
 
+## [0.9.1] - 2026-12-30
+
+### Added
+
+- macOS release builds (`darwin/amd64`, `darwin/arm64`) alongside Windows and
+  Linux archives.
+- Checksum-verified binary installers: `install.ps1` (Windows) and `install.sh`
+  (Linux/macOS) download the latest release, verify `checksums.txt` and install
+  `librewrap`.
+- `presets/minimal.yaml`: one-key OpenRouter free-only preset used by the
+  two-minute quickstart.
+- Field report with measured traffic, cost and latency:
+  `docs/FIELD_REPORT_2026-12.md`, summarized in README/README.ru.
+
+### Changed
+
+- Go module path is now `github.com/hzcht/librewrap`, so
+  `go install github.com/hzcht/librewrap/cmd/librewrap@latest` works and
+  pkg.go.dev can index the module.
+- README budget-ladder costs use measured agent traffic (~120k input / ~930
+  output tokens per call): cheap ~0.43 RUB/call, 30 RUB/day ≈ 3.5 heavy sessions.
+- README/README.ru quickstart starts with prebuilt installers and the minimal
+  preset instead of cloning and editing the full config.
+
 ## [0.9.0] - 2026-12-30
 
 ### Added

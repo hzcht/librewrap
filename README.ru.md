@@ -75,17 +75,46 @@ sequenceDiagram
 | Тир | Пример | Цена вызова* | Сессия из 20 вызовов | Роль |
 |---|---|---|---|---|
 | `librewrap/free` | пул бесплатных моделей | 0 ₽ (5–50 запросов/сутки на провайдера) | рвётся при исчерпании квоты | подушка |
-| `librewrap/cheap` | qwen3.7-flash | ~0,24 ₽ | ~5 ₽ | рабочая лошадка |
-| `librewrap/premium` | deepseek-v4-pro | ~10 ₽ | ~200 ₽ | синтез, сложный разбор |
+| `librewrap/cheap` | qwen3.7-flash | ~0,43 ₽ | ~8,6 ₽ | рабочая лошадка |
+| `librewrap/premium` | deepseek-v4-pro | ~18,7 ₽ | ~373 ₽ | синтез, сложный разбор |
 
-\* ~60k входных / 2k выходных токенов, цены RedMadRouter из `config.example.yaml`.
+\* по измеренному трафику: ~120k входных / ~930 выходных токенов на вызов,
+цены RedMadRouter из `config.example.yaml`. Агентский трафик сильно перекошен
+во вход (88:1 вход:выход в полевом отчёте), поэтому стоимость тира определяет вход.
 
 `librewrap/auto` — лестница: сначала бесплатный пул, затем `cheap` со своим
-суточным капом (`budgets.cheap.daily_limit`, по умолчанию 30 ₽ ≈ 6 сессий).
+суточным капом (`budgets.cheap.daily_limit`, по умолчанию 30 ₽ ≈ 3,5 тяжёлых сессии).
 `premium` помечен `explicit_only: true` и никогда не выбирается молча. При
 исчерпании всех тиров возвращается честный 429 с `Retry-After`/`X-Librewrap-Next-Reset`
 (когда известен сброс); тир, упёршийся в бюджет, останавливает лестницу с 402
 `budget_exhausted`.
+
+## Полевой отчёт — 3 дня реального трафика OpenCode (28–30 декабря 2026)
+
+809 завершённых запросов через прокси, 21 провайдер настроен, 5 несут нагрузку.
+Платная эскалация не потребовалась.
+
+| Метрика | Значение |
+|---|---|
+| Успешность | **97,2%** (786 × 200) |
+| Спасено failover’ом до первого байта | **22 запроса** (до 6 попыток) |
+| Prompt-токенов обслужено на бесплатных тирах | **77,3M** (~98k на запрос, 88:1 вход:выход) |
+| Фактические траты | **0,069 ₽** · unexpected_cost: 0 · silent paid fallback: 0 |
+| Эквивалент по цене deepseek-v4-flash | ~2 790 ₽ |
+| Эквивалент по цене deepseek-v4-pro | ~12 150 ₽ |
+| Реальные обрывы потока после первого байта | **9 / 809 = 1,1%** |
+| Отмены клиентом | 84 (обычное поведение OpenCode, не сбои) |
+| Битый JSON tool-call | **0** |
+| TTFT p50 / p95 | 1,15 с / 4,86 с |
+
+Два щедрых провайдера (kilo 69%, requesty 27%) вывезли 96% нагрузки. Лестница
+(free → capped cheap → explicit premium) — страховка на случай, когда они
+иссякнут; в этот период она не потребовалась. Целостность Budget Guard
+подтверждена в продакшене: ноль неожиданных списаний и молчаливых трат.
+
+*Цифры из структурированных JSON-логов; промпты и ключи не логировались.
+За последние 24 часа измеряемого процесса: 243/243 запроса успешны. Подробнее:
+[`docs/FIELD_REPORT_2026-12.md`](docs/FIELD_REPORT_2026-12.md).*
 
 ## Релизы
 
@@ -93,16 +122,49 @@ sequenceDiagram
 
 - Windows: x64 (`amd64`), x32 (`386`), ARM64
 - Linux: x64 (`amd64`), x32 (`386`), ARM64, ARMv6, ARMv7
+- macOS: x64 (`amd64`), ARM64
 
 К каждому релизу прилагается `checksums.txt`.
 
 ## Быстрый старт
 
+Установите последний бинарник (с проверкой checksum):
+
+Windows PowerShell:
+
 ```powershell
-Copy-Item config.example.yaml config.yaml   # локальный файл вне Git; задайте провайдеров и алиасы
-# Ключи хранятся в .env или переменных окружения: OPENROUTER_API_KEY=..., REDMADROUTER_API_KEY=...
-go run ./cmd/librewrap --config config.yaml --env-file .env --dry-run
-go run ./cmd/librewrap --config config.yaml --env-file .env
+Invoke-WebRequest https://raw.githubusercontent.com/hzcht/librewrap/main/install.ps1 -OutFile install.ps1
+.\install.ps1
+```
+
+Linux/macOS:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/hzcht/librewrap/main/install.sh | sh
+```
+
+После установки откройте новый терминал или запустите бинарник по напечатанному пути.
+
+### Первый запрос меньше чем за две минуты
+
+```powershell
+$env:OPENROUTER_API_KEY="..."          # PowerShell
+# export OPENROUTER_API_KEY="..."       # bash
+Copy-Item presets/minimal.yaml config.yaml
+librewrap --config config.yaml --dry-run
+librewrap --config config.yaml
+librewrap init --opencode
+```
+
+`presets/minimal.yaml` — минимальный пресет на один ключ OpenRouter и только
+бесплатные модели; его алиас `librewrap/auto` является бесплатным пулом. Полный
+список провайдеров — в `config.example.yaml`. Выберите `librewrap/auto` в OpenCode
+или направьте любой OpenAI-клиент на `http://127.0.0.1:8080/v1`.
+
+Сборка из исходников:
+
+```powershell
+go install github.com/hzcht/librewrap/cmd/librewrap@latest
 ```
 
 | Команда | Назначение |
@@ -214,7 +276,7 @@ Tool calling и лимиты контекста зависят от скачан
 
 | Путь | Поведение |
 |---|---|
-| `GET /healthz` | `{"status":"ok","service":"librewrap","version":"0.9.0",...}` |
+| `GET /healthz` | `{"status":"ok","service":"librewrap","version":"0.9.1",...}` |
 | `GET /v1/models` | Алиасы с `context_length` и `max_output_tokens` |
 | `POST /v1/chat/completions` | Прозрачная передача JSON; поддерживается SSE |
 | `GET /stats` | Счётчики, cooldown, именованные бюджеты, лимиты и rate-hints провайдеров, последние 50 запросов |
@@ -262,6 +324,7 @@ Tool calling и лимиты контекста зависят от скачан
 - [`docs/ARCH.md`](docs/ARCH.md) — границы ответственности, поток запроса, инварианты, таблица отказов
 - [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) — структура проекта, тесты, проверки перед релизом, расширение
 - [`docs/FREE_MODELS.md`](docs/FREE_MODELS.md) — проверенные провайдеры, лимиты, цены
+- [`docs/FIELD_REPORT_2026-12.md`](docs/FIELD_REPORT_2026-12.md) — реальный трафик, стоимость и задержки
 - [`CHANGELOG.md`](CHANGELOG.md) — история версий
 - [`config.example.yaml`](config.example.yaml) — полная схема конфигурации
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — проверки перед PR, инварианты, отчёты о провайдерах

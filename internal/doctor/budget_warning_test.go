@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"librewrap/internal/budget"
+	"github.com/hzcht/librewrap/internal/budget"
 )
 
 func TestDoctorBudgetWarningThresholds(t *testing.T) {

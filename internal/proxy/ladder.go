@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"librewrap/internal/config"
+	"github.com/hzcht/librewrap/internal/config"
 )
 
 // handleLadderChat runs an ordered free -> cheap tier ladder before the first

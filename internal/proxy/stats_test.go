@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"librewrap/internal/config"
+	"github.com/hzcht/librewrap/internal/config"
 )
 
 func getStats(t *testing.T, baseURL string) statsResponse {

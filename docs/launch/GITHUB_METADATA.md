@@ -1,6 +1,10 @@
 # GitHub metadata and launch checklist
 
-Apply these settings in the repository UI or with a token that has admin
+Applied 2026-12-30: description, the 20 topics below and Discussions are enabled
+via the GitHub API. `docs/launch/social-preview.png` (1280×640) is generated and
+ready to upload in Settings → General → Social preview.
+
+Apply the remaining settings in the repository UI or with a token that has admin
 permissions. Do not put tokens in files or shell history.
 
 ## Description
@@ -36,10 +40,10 @@ ai-tools
 
 ## Settings to enable manually
 
-- Discussions: enabled.
-- Social preview: upload `docs/launch/social-preview.png` (1280x640) once created.
+- Discussions: enabled (GraphQL `hasDiscussionsEnabled: true`).
+- Social preview: upload `docs/launch/social-preview.png` (1280x640) in Settings → General.
 - Homepage: keep empty until a docs site exists, or point to the repository.
-- Releases: `v0.9.0` after the next version bump and tag.
+- Releases: `v0.9.1` includes macOS and installer assets.
 - Actions: confirm `ci.yml` and `release.yml` are enabled.
 
 ## API examples

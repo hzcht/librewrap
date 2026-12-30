@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"librewrap/internal/config"
+	"github.com/hzcht/librewrap/internal/config"
 )
 
 func v080CLIConfig(t *testing.T) *config.Config {

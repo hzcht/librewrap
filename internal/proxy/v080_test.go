@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"librewrap/internal/budget"
-	"librewrap/internal/config"
+	"github.com/hzcht/librewrap/internal/budget"
+	"github.com/hzcht/librewrap/internal/config"
 )
 
 func TestV080UpstreamBodyRewritesAndRateHints(t *testing.T) {

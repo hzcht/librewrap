@@ -5,7 +5,7 @@ import (
 	"sort"
 	"time"
 
-	"librewrap/internal/config"
+	"github.com/hzcht/librewrap/internal/config"
 )
 
 // providerQuotaState holds proactive local counters for provider rate guards.

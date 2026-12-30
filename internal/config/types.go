@@ -1,6 +1,6 @@
 package config
 
-import "librewrap/internal/budget"
+import "github.com/hzcht/librewrap/internal/budget"
 
 // Config is the root YAML document accepted by Load and Parse.
 type Config struct {

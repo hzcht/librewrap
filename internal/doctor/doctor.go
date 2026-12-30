@@ -29,11 +29,11 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"librewrap/internal/budget"
-	"librewrap/internal/config"
-	"librewrap/internal/envfile"
-	"librewrap/internal/jsonc"
-	"librewrap/internal/netx"
+	"github.com/hzcht/librewrap/internal/budget"
+	"github.com/hzcht/librewrap/internal/config"
+	"github.com/hzcht/librewrap/internal/envfile"
+	"github.com/hzcht/librewrap/internal/jsonc"
+	"github.com/hzcht/librewrap/internal/netx"
 )
 
 const (

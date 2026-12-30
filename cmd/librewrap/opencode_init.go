@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"librewrap/internal/config"
-	"librewrap/internal/jsonc"
+	"github.com/hzcht/librewrap/internal/config"
+	"github.com/hzcht/librewrap/internal/jsonc"
 )
 
 // runInitOpencode merges providers.librewrap (and a librewrap default model if

@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"librewrap/internal/config"
+	"github.com/hzcht/librewrap/internal/config"
 )
 
 func testProvider(baseURL, key string, models map[string]*config.Model) *config.Provider {

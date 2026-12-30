@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"librewrap/internal/budget"
-	"librewrap/internal/config"
-	"librewrap/internal/proxy"
+	"github.com/hzcht/librewrap/internal/budget"
+	"github.com/hzcht/librewrap/internal/config"
+	"github.com/hzcht/librewrap/internal/proxy"
 )
 
 func waitUntil(t *testing.T, timeout time.Duration, cond func() bool) {

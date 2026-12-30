@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"librewrap/internal/budget"
-	"librewrap/internal/config"
+	"github.com/hzcht/librewrap/internal/budget"
+	"github.com/hzcht/librewrap/internal/config"
 )
 
 func TestModelsEndpointAndAuth(t *testing.T) {

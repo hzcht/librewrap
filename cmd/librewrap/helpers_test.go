@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"librewrap/internal/config"
-	"librewrap/internal/envfile"
+	"github.com/hzcht/librewrap/internal/config"
+	"github.com/hzcht/librewrap/internal/envfile"
 )
 
 func TestMain(m *testing.M) {

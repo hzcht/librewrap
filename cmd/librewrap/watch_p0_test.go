@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"librewrap/internal/budget"
-	"librewrap/internal/proxy"
+	"github.com/hzcht/librewrap/internal/budget"
+	"github.com/hzcht/librewrap/internal/proxy"
 )
 
 func TestWatchConfigSkipsNoOpSaveWithDebounce(t *testing.T) {

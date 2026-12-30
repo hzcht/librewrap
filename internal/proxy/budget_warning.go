@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"strings"
 
-	"librewrap/internal/budget"
+	"github.com/hzcht/librewrap/internal/budget"
 )
 
 // budgetStatusUsage returns the tightest used fraction (spend+reserved over the

@@ -11,8 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"librewrap/internal/budget"
-	"librewrap/internal/config"
+	"github.com/hzcht/librewrap/internal/budget"
+	"github.com/hzcht/librewrap/internal/config"
 )
 
 func newRouteProxy(t *testing.T, rawYAML string) *Server {

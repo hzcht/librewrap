@@ -1,0 +1,86 @@
+# Minimal librewrap preset: one OpenRouter API key, free models only.
+#
+#   $env:OPENROUTER_API_KEY="..."        # PowerShell
+#   export OPENROUTER_API_KEY="..."      # bash
+#   Copy-Item presets/minimal.yaml config.yaml
+#   librewrap --config config.yaml --dry-run
+version: "1"
+
+server:
+  listen: "127.0.0.1:8080"
+  read_timeout_sec: 30
+  first_token_timeout_sec: 20
+  idle_timeout_sec: 60
+  failover_deadline_sec: 45
+  stream_idle_timeout_sec: 90
+  pid_file: "./data/librewrap.pid"
+  state_file: "./data/librewrap.state.json"
+
+budget_guard:
+  currency: "RUB"
+  limits:
+    daily: 0
+    monthly: 0
+  storage_path: "./data/usage.json"
+  assumed_max_output_tokens: 16384
+  warn_at: 0.8
+  on_limit_exceeded:
+    http_status: 402
+    error_type: "budget_exceeded"
+    message: "Budget Guard: limit reached. Switch to librewrap/free."
+
+providers:
+  openrouter:
+    base_url: "https://openrouter.ai/api/v1"
+    api_key: "${OPENROUTER_API_KEY}"
+    currency: "RUB"
+    timeout_sec: 90
+    models:
+      nvidia/nemotron-3.5-lightning:free:
+        upstream_name: "nvidia/nemotron-3.5-lightning:free"
+        cost_per_1m_input: 0.0
+        cost_per_1m_output: 0.0
+        context_window: 1000000
+        max_output_tokens: 65536
+        supports_tools: true
+      nvidia/nemotron-3.5-super-vl:free:
+        upstream_name: "nvidia/nemotron-3.5-super-vl:free"
+        cost_per_1m_input: 0.0
+        cost_per_1m_output: 0.0
+        context_window: 1000000
+        max_output_tokens: 131072
+        supports_tools: true
+      recursive/flint-v1.1:free:
+        upstream_name: "recursive/flint-v1.1:free"
+        cost_per_1m_input: 0.0
+        cost_per_1m_output: 0.0
+        context_window: 262144
+        max_output_tokens: 235929
+        supports_tools: true
+
+aliases:
+  # This preset has only a free tier, so auto is a free pool.
+  librewrap/auto:
+    type: "pool"
+    strategy: "balanced"
+    budget_guard_enforced: false
+    sticky:
+      enabled: true
+      header: "X-Session-ID"
+      fallback_to_client_hash: true
+      ttl_sec: 3600
+    context_window: 262144
+    max_output_tokens: 65536
+    pool:
+      - provider: "openrouter"
+        model: "nvidia/nemotron-3.5-lightning:free"
+        priority: 1
+      - provider: "openrouter"
+        model: "nvidia/nemotron-3.5-super-vl:free"
+        priority: 1
+      - provider: "openrouter"
+        model: "recursive/flint-v1.1:free"
+        priority: 1
+    fallback_policy:
+      retry_on_status: [404, 408, 429, 500, 502, 503, 504]
+      fallback_until_first_byte_only: true

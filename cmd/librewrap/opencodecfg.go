@@ -7,7 +7,7 @@ import (
 	"net"
 	"strings"
 
-	"librewrap/internal/config"
+	"github.com/hzcht/librewrap/internal/config"
 )
 
 type ocProvider struct {

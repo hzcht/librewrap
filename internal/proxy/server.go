@@ -17,9 +17,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"librewrap/internal/budget"
-	"librewrap/internal/config"
-	"librewrap/internal/netx"
+	"github.com/hzcht/librewrap/internal/budget"
+	"github.com/hzcht/librewrap/internal/config"
+	"github.com/hzcht/librewrap/internal/netx"
 )
 
 const (

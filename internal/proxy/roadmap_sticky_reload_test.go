@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"librewrap/internal/config"
+	"github.com/hzcht/librewrap/internal/config"
 )
 
 func proxyGet(t *testing.T, url string) (int, string) {

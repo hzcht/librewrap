@@ -74,17 +74,46 @@ Free is the airbag. Flash-class is the workhorse. Pro is the scalpel.
 | Tier | Example | Approx. cost per call* | 20-call session | Role |
 |---|---|---|---|---|
 | `librewrap/free` | pooled free tiers | 0 ₽ (5–50 req/day/provider) | breaks when quota dies | airbag |
-| `librewrap/cheap` | qwen3.7-flash | ~0.24 ₽ | ~5 ₽ | daily driver |
-| `librewrap/premium` | deepseek-v4-pro | ~10 ₽ | ~200 ₽ | synthesis, hard debugging |
+| `librewrap/cheap` | qwen3.7-flash | ~0.43 ₽ | ~8.6 ₽ | daily driver |
+| `librewrap/premium` | deepseek-v4-pro | ~18.7 ₽ | ~373 ₽ | synthesis, hard debugging |
 
-\* ~60k input / 2k output tokens, RedMadRouter prices from `config.example.yaml`.
+\* measured from real traffic: ~120k input / ~930 output tokens per call,
+RedMadRouter prices from `config.example.yaml`. Agent traffic is input-heavy
+(88:1 input:output in the field report), so input price dominates the tier cost.
 
 `librewrap/auto` is a ladder: free pool first, then `cheap` under its own daily
-cap (`budgets.cheap.daily_limit`, default 30 ₽ ≈ 6 sessions). `premium` is
+cap (`budgets.cheap.daily_limit`, default 30 ₽ ≈ 3.5 heavy sessions). `premium` is
 `explicit_only: true` and can never be reached silently. When every tier is
 exhausted the response is an honest 429 with `Retry-After`/`X-Librewrap-Next-Reset`
 when a reset time is known; a tier whose budget cap is reached stops the ladder
 with 402 `budget_exhausted`.
+
+## Field report — 3 days of real OpenCode traffic (Dec 28–30, 2026)
+
+809 completed requests through the proxy, 21 providers configured, 5 carrying
+load. No paid escalation was needed.
+
+| Metric | Value |
+|---|---|
+| Success rate | **97.2%** (786 × 200) |
+| Rescued by pre-first-byte failover | **22 requests** (up to 6 attempts) |
+| Prompt tokens served on free tiers | **77.3M** (~98k per request, 88:1 input:output) |
+| Actual spend | **0.069 RUB** · unexpected_cost: 0 · silent paid fallback: 0 |
+| Equivalent spend at deepseek-v4-flash pricing | ~2,790 RUB |
+| Equivalent spend at deepseek-v4-pro pricing | ~12,150 RUB |
+| Real upstream stream breaks (after first byte) | **9 / 809 = 1.1%** |
+| Client-initiated cancellations | 84 (normal OpenCode stop behavior, not failures) |
+| Broken tool-call JSON | **0** |
+| TTFT p50 / p95 | 1.15s / 4.86s |
+
+Two generous providers (kilo 69%, requesty 27%) carried 96% of load. The ladder
+(free → capped cheap → explicit premium) exists as insurance for when they dry
+up — it never had to fire. Budget Guard integrity was confirmed in production:
+zero unexpected cost, zero silent spend.
+
+*Numbers from structured JSON logs; no prompts or keys were logged. Last 24h of
+the measured process: 243/243 requests succeeded. Details:
+[`docs/FIELD_REPORT_2026-12.md`](docs/FIELD_REPORT_2026-12.md).*
 
 ## Releases
 
@@ -92,16 +121,49 @@ Tagged builds are published on the [Releases](https://github.com/hzcht/librewrap
 
 - Windows: x64 (`amd64`), x32 (`386`), ARM64
 - Linux: x64 (`amd64`), x32 (`386`), ARM64, ARMv6, ARMv7
+- macOS: x64 (`amd64`), ARM64
 
 Each release includes `checksums.txt`.
 
 ## Quick start
 
+Install the latest binary (checksum-verified):
+
+Windows PowerShell:
+
 ```powershell
-Copy-Item config.example.yaml config.yaml   # local file outside Git; edit providers and aliases
-# Keys live in .env or exported env vars: OPENROUTER_API_KEY=..., REDMADROUTER_API_KEY=...
-go run ./cmd/librewrap --config config.yaml --env-file .env --dry-run
-go run ./cmd/librewrap --config config.yaml --env-file .env
+Invoke-WebRequest https://raw.githubusercontent.com/hzcht/librewrap/main/install.ps1 -OutFile install.ps1
+.\install.ps1
+```
+
+Linux/macOS:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/hzcht/librewrap/main/install.sh | sh
+```
+
+Open a new terminal after installation, or run the printed path directly.
+
+### First request in under two minutes
+
+```powershell
+$env:OPENROUTER_API_KEY="..."          # PowerShell
+# export OPENROUTER_API_KEY="..."       # bash
+Copy-Item presets/minimal.yaml config.yaml
+librewrap --config config.yaml --dry-run
+librewrap --config config.yaml
+librewrap init --opencode
+```
+
+`presets/minimal.yaml` is a one-key free-only OpenRouter setup; its `librewrap/auto`
+alias is a free pool. For the full provider list use `config.example.yaml`.
+Select `librewrap/auto` in OpenCode, or point any OpenAI client at
+`http://127.0.0.1:8080/v1`.
+
+From source:
+
+```powershell
+go install github.com/hzcht/librewrap/cmd/librewrap@latest
 ```
 
 | Command | Purpose |
@@ -210,7 +272,7 @@ model. The local alias is never added to a free pool automatically.
 
 | Path | Behavior |
 |---|---|
-| `GET /healthz` | `{"status":"ok","service":"librewrap","version":"0.9.0",...}` |
+| `GET /healthz` | `{"status":"ok","service":"librewrap","version":"0.9.1",...}` |
 | `GET /v1/models` | Aliases with `context_length` and `max_output_tokens` |
 | `POST /v1/chat/completions` | Raw JSON pass-through; SSE streaming supported |
 | `GET /stats` | Counters, cooldowns, named budgets, provider usage and rate hints, recent 50 requests |
@@ -257,6 +319,7 @@ Errors use the OpenAI API error format
 - [`docs/ARCH.md`](docs/ARCH.md) — boundaries, request flow, invariants, failure table
 - [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) — layout, tests, verification gate, extension guide
 - [`docs/FREE_MODELS.md`](docs/FREE_MODELS.md) — verified providers, guards, prices
+- [`docs/FIELD_REPORT_2026-12.md`](docs/FIELD_REPORT_2026-12.md) — real traffic, cost and latency snapshot
 - [`CHANGELOG.md`](CHANGELOG.md) — release history
 - [`config.example.yaml`](config.example.yaml) — full configuration schema
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — PR gate, invariants, provider reports

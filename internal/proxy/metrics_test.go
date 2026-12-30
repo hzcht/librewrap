@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"librewrap/internal/budget"
+	"github.com/hzcht/librewrap/internal/budget"
 )
 
 func TestMetricsEndpointExposesCountersBudgetsAndCooldowns(t *testing.T) {

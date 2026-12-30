@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"net/http"
 
-	"librewrap/internal/budget"
-	"librewrap/internal/config"
+	"github.com/hzcht/librewrap/internal/budget"
+	"github.com/hzcht/librewrap/internal/config"
 )
 
 // RouteCandidate describes one candidate in a routing preview.

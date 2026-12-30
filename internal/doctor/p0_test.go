@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"librewrap/internal/config"
+	"github.com/hzcht/librewrap/internal/config"
 )
 
 func TestStripJSONC(t *testing.T) {

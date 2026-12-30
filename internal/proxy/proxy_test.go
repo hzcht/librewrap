@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"librewrap/internal/budget"
-	"librewrap/internal/config"
+	"github.com/hzcht/librewrap/internal/budget"
+	"github.com/hzcht/librewrap/internal/config"
 )
 
 func testConfigYAML(p1URL, p2URL, paidURL, strategy string, sticky bool, daily string) string {

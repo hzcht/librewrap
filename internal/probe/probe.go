@@ -15,8 +15,8 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"librewrap/internal/config"
-	"librewrap/internal/netx"
+	"github.com/hzcht/librewrap/internal/config"
+	"github.com/hzcht/librewrap/internal/netx"
 )
 
 const (

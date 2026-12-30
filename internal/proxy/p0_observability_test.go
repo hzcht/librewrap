@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"librewrap/internal/budget"
-	"librewrap/internal/config"
+	"github.com/hzcht/librewrap/internal/budget"
+	"github.com/hzcht/librewrap/internal/config"
 )
 
 func assertLogLinesUniqueRequestID(t *testing.T, logs string) []map[string]any {

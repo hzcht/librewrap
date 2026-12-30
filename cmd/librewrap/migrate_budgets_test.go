@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"librewrap/internal/config"
+	"github.com/hzcht/librewrap/internal/config"
 )
 
 func migrateTestYAML(withBudgets bool) string {

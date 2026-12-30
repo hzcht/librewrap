@@ -11,7 +11,7 @@ import (
 	"sort"
 	"time"
 
-	"librewrap/internal/config"
+	"github.com/hzcht/librewrap/internal/config"
 )
 
 func serverStatsURL(cfg *config.Config) string {

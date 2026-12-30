@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"librewrap/internal/config"
+	"github.com/hzcht/librewrap/internal/config"
 )
 
 type chatPlan struct {
