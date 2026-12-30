@@ -1,0 +1,53 @@
+name: Provider limit or free-model update
+description: Report a stale free-tier quota, removed model, price or error classification
+title: "provider: "
+labels: ["provider-limits"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Provider catalogs change weekly. Include evidence (date, status/error code,
+        source URL) and never include API keys.
+  - type: input
+    id: provider
+    attributes:
+      label: Provider
+      placeholder: openrouter, tokenharbor, redmadrouter, ...
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model or alias
+      placeholder: nvidia/nemotron-3.5-lightning:free or librewrap/free
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What changed
+      options:
+        - Model removed or renamed
+        - Quota / rate limit changed
+        - Error classification changed
+        - Price changed
+        - Endpoint or auth changed
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: Date, HTTP status, error code/body with secrets redacted, observed limit.
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: Source URL
+      description: Provider status page, docs, catalog or issue.
+  - type: input
+    id: version
+    attributes:
+      label: librewrap version / commit

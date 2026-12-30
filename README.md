@@ -4,6 +4,11 @@
 
 **English** | [Русский](README.ru.md)
 
+[![CI](https://github.com/hzcht/librewrap/actions/workflows/ci.yml/badge.svg)](https://github.com/hzcht/librewrap/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/github/license/hzcht/librewrap)](LICENSE)
+[![Go version](https://img.shields.io/github/go-mod/go-version/hzcht/librewrap)](go.mod)
+[![Latest release](https://img.shields.io/github/v/release/hzcht/librewrap)](https://github.com/hzcht/librewrap/releases)
+
 A local OpenAI-compatible gateway for OpenCode and any OpenAI client, shipped as
 one Go binary. It routes across free pools, fails over before the first byte,
 escalates explicitly to a capped cheap tier, and never spends money silently.
@@ -51,6 +56,16 @@ sequenceDiagram
 | An airbag for rate limits: pre-first-byte failover across pools | A free-AI-forever aggregator; free tiers are 5–50 req/day |
 | A budget controller: named budgets, reserve → commit ledger, hard caps | An orchestrator: no DAG, decomposition or prompt rewriting |
 | One local endpoint for all aliases and clients | A cloud proxy; keys and prompts stay on your machine |
+
+## How it compares
+
+| Project | Shape | Free-tier failover | Paid budget ladder | OpenCode setup | Notes |
+|---|---|---|---|---|---|
+| **librewrap** | local Go binary | yes, pre-first-byte | yes, named budgets + explicit premium | `init --opencode` | transport-only, RU/CIS providers, sticky sessions |
+| [free-llm-proxy-router](https://github.com/kaiser-data/free-llm-proxy-router) | local Go binary | yes | no, free-only | generic OpenAI endpoint | auto-discovery, prebuilt binaries, large free catalog |
+| [LiteLLM](https://github.com/BerriAI/litellm) | Python gateway | provider-dependent | budgets/virtual keys | generic OpenAI endpoint | broad provider coverage, heavier footprint |
+| [new-api](https://github.com/QuantumNous/new-api) | self-hosted web gateway | provider-dependent | quotas/credits | generic OpenAI endpoint | web UI and multi-user management |
+| [OpenRouter](https://openrouter.ai) | hosted API | hosted free models | credits | generic OpenAI endpoint | cloud service, not local |
 
 ## Budget ladder
 
@@ -235,6 +250,8 @@ Errors use the OpenAI API error format
 - [`docs/FREE_MODELS.md`](docs/FREE_MODELS.md) — verified providers, guards, prices
 - [`CHANGELOG.md`](CHANGELOG.md) — release history
 - [`config.example.yaml`](config.example.yaml) — full configuration schema
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) — PR gate, invariants, provider reports
+- [`SECURITY.md`](SECURITY.md) — private reporting, threat model, invariants
 
 ```powershell
 gofumpt -l .        # must print nothing

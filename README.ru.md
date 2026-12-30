@@ -4,6 +4,11 @@
 
 [English](README.md) | **Русский**
 
+[![CI](https://github.com/hzcht/librewrap/actions/workflows/ci.yml/badge.svg)](https://github.com/hzcht/librewrap/actions/workflows/ci.yml)
+[![Лицензия: MIT](https://img.shields.io/github/license/hzcht/librewrap)](LICENSE)
+[![Версия Go](https://img.shields.io/github/go-mod/go-version/hzcht/librewrap)](go.mod)
+[![Последний релиз](https://img.shields.io/github/v/release/hzcht/librewrap)](https://github.com/hzcht/librewrap/releases)
+
 Локальный шлюз с OpenAI-совместимым API для OpenCode и любого клиента OpenAI,
 поставляется одним бинарником Go. Маршрутизирует запросы по бесплатным пулам,
 переключает кандидатов до первого байта, явно эскалирует на ограниченный по
@@ -52,6 +57,16 @@ sequenceDiagram
 | Страховка от лимитов: failover по пулам до первого байта | Агрегатор «бесплатный AI навсегда»: free tier — 5–50 запросов в сутки |
 | Контролёр бюджета: именованные бюджеты, ledger reserve → commit, жёсткие капы | Оркестратор: без DAG, декомпозиции и переписывания промптов |
 | Одна локальная точка входа для всех алиасов и клиентов | Облачный прокси; ключи и промпты остаются на вашей машине |
+
+## Сравнение
+
+| Проект | Формат | Failover free-тиров | Платный бюджет-лестница | Настройка OpenCode | Примечания |
+|---|---|---|---|---|---|
+| **librewrap** | локальный Go-бинарник | да, до первого байта | да, именованные бюджеты + явный premium | `init --opencode` | transport-only, RU/CIS-провайдеры, sticky-сессии |
+| [free-llm-proxy-router](https://github.com/kaiser-data/free-llm-proxy-router) | локальный Go-бинарник | да | нет, только free | обычный OpenAI endpoint | автодискавери, готовые бинарники, большой каталог free-моделей |
+| [LiteLLM](https://github.com/BerriAI/litellm) | Python-шлюз | зависит от провайдера | бюджеты/virtual keys | обычный OpenAI endpoint | широкая поддержка провайдеров, тяжелее |
+| [new-api](https://github.com/QuantumNous/new-api) | self-hosted веб-шлюз | зависит от провайдера | квоты/кредиты | обычный OpenAI endpoint | веб-интерфейс и мультипользовательский режим |
+| [OpenRouter](https://openrouter.ai) | облачный API | бесплатные модели | кредиты | обычный OpenAI endpoint | облачный сервис, не локальный |
 
 ## Лестница бюджетов
 
@@ -240,6 +255,8 @@ Tool calling и лимиты контекста зависят от скачан
 - [`docs/FREE_MODELS.md`](docs/FREE_MODELS.md) — проверенные провайдеры, лимиты, цены
 - [`CHANGELOG.md`](CHANGELOG.md) — история версий
 - [`config.example.yaml`](config.example.yaml) — полная схема конфигурации
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) — проверки перед PR, инварианты, отчёты о провайдерах
+- [`SECURITY.md`](SECURITY.md) — приватный репорт, модель угроз, инварианты
 
 ```powershell
 gofumpt -l .        # вывод команды должен быть пустым

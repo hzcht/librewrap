@@ -1,0 +1,62 @@
+name: Bug report
+description: Report a reproducible defect in librewrap
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not paste API keys, tokens, prompts, or raw config secrets. Redact logs.
+  - type: input
+    id: version
+    attributes:
+      label: Version / commit
+      description: Output of `/healthz` or the git commit hash.
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows
+        - Linux
+        - macOS
+        - WSL
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: Include the request alias, status code and relevant headers.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      description: Config fragment with dummy env names, request body and command.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs, `/stats` or `/metrics`
+      description: Redact secrets, prompts and personal data.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched existing issues and discussions.
+          required: true
+        - label: I removed keys, tokens and prompt contents from this report.
+          required: true

@@ -1,0 +1,32 @@
+name: Feature request
+description: Propose a focused improvement or integration
+title: "feat: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What is broken or missing in the current behavior?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe the smallest useful change and any invariants it must preserve.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: checkboxes
+    id: invariants
+    attributes:
+      label: Invariants
+      options:
+        - label: Does not rewrite prompts or add silent paid fallback.
+          required: true
+        - label: Does not require committing secrets or runtime data.
+          required: true

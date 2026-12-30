@@ -7,6 +7,10 @@ versions track `buildVersion` in `cmd/librewrap/main.go`.
 
 ### Added
 
+- Release workflow (`.github/workflows/release.yml`, `.goreleaser.yaml`) for
+  Windows/Linux/macOS binaries and `checksums.txt`; README badges and a comparison
+  table, `SECURITY.md`, `CONTRIBUTING.md`, issue templates and a GitHub metadata
+  launch checklist (`docs/launch/GITHUB_METADATA.md`).
 - `GET /metrics` Prometheus text endpoint: build/uptime info, alias and provider
   request/error/attempt/token/cost/TTFT counters, provider key pools, active
   candidate/provider cooldowns, proactive provider quotas, and global/named budget
