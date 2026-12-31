@@ -5,6 +5,8 @@
 [English](README.md) | **Русский**
 
 [![CI](https://github.com/hzcht/librewrap/actions/workflows/ci.yml/badge.svg)](https://github.com/hzcht/librewrap/actions/workflows/ci.yml)
+[![Go Reference](https://pkg.go.dev/badge/github.com/hzcht/librewrap.svg)](https://pkg.go.dev/github.com/hzcht/librewrap)
+[![Coverage](https://codecov.io/gh/hzcht/librewrap/branch/main/graph/badge.svg)](https://app.codecov.io/gh/hzcht/librewrap)
 [![Лицензия: MIT](https://img.shields.io/github/license/hzcht/librewrap)](LICENSE)
 [![Версия Go](https://img.shields.io/github/go-mod/go-version/hzcht/librewrap)](go.mod)
 [![Последний релиз](https://img.shields.io/github/v/release/hzcht/librewrap)](https://github.com/hzcht/librewrap/releases)

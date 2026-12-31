@@ -38,6 +38,9 @@ versions track `buildVersion` in `cmd/librewrap/main.go`.
 - Field report and README statistics updated from the full 27-30 December log
   (1319 completed requests, 98.0% success, 39 failover rescues, 142.2M prompt
   tokens, 0.069 RUB spend).
+- Added root package documentation (`doc.go`) and README pkg.go.dev/Codecov
+  badges; lowered the `go` directive to 1.26.1 with toolchain 1.27.5 for
+  pkg.go.dev indexing.
 
 ## [0.9.1] - 2026-12-30
 
