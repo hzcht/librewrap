@@ -447,6 +447,24 @@ func (t *statsTracker) snapshotExtras() statsExtras {
 	}
 }
 
+func (t *statsTracker) providerP2CStats() map[string]p2cProviderStats {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	out := make(map[string]p2cProviderStats, len(t.providers))
+	for name, c := range t.providers {
+		st := p2cProviderStats{attempts: c.Attempts}
+		if c.Attempts > 0 {
+			st.success = float64(c.Requests) / float64(c.Attempts)
+		}
+		if c.TTFTCount > 0 {
+			st.ttft = float64(c.TTFTSumMS) / float64(c.TTFTCount)
+			st.hasTTFT = true
+		}
+		out[name] = st
+	}
+	return out
+}
+
 func (t *statsTracker) providerAverageTTFT() map[string]float64 {
 	t.mu.Lock()
 	defer t.mu.Unlock()

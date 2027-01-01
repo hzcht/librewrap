@@ -301,12 +301,17 @@ func (s *Server) selectCandidatesModeFiltered(st *serverState, aliasName string,
 	if len(cands) == 0 {
 		return nil, cooldownStatus{}, false
 	}
-	pinned := s.pinnedRefFor(aliasName, sessionKey, req)
-	pinnedFound := movePinnedToFront(cands, pinned)
-	if !pinnedFound {
-		pinned = ""
+	rendezvous := alias.Sticky.Enabled && alias.Sticky.Mode == "rendezvous" && sessionKey != ""
+	pinned := ""
+	pinnedFound := false
+	if !rendezvous {
+		pinned = s.pinnedRefFor(aliasName, sessionKey, req)
+		pinnedFound = movePinnedToFront(cands, pinned)
+		if !pinnedFound {
+			pinned = ""
+		}
 	}
-	if !pinnedFound && alias.Strategy == "round_robin" {
+	if !rendezvous && !pinnedFound && alias.Strategy == "round_robin" {
 		start := 0
 		if advanceRR {
 			start = s.nextRotation(aliasName, len(cands))
@@ -329,7 +334,9 @@ func (s *Server) selectCandidatesModeFiltered(st *serverState, aliasName string,
 		return nil, quotaCooling, true
 	}
 	cands = quotaCands
-	if (alias.Strategy == "balanced" || alias.Strategy == "latency" || alias.Strategy == "cost") && len(cands) > 1 {
+	if rendezvous && len(cands) > 1 {
+		sortRendezvous(cands, sessionKey)
+	} else if (alias.Strategy == "balanced" || alias.Strategy == "latency" || alias.Strategy == "cost" || alias.Strategy == "headroom" || alias.Strategy == "p2c") && len(cands) > 1 {
 		keepFirst := 0
 		if pinnedFound && pinned != "" && (cands[0].provider+"\x00"+cands[0].model) == pinned {
 			keepFirst = 1
@@ -339,6 +346,10 @@ func (s *Server) selectCandidatesModeFiltered(st *serverState, aliasName string,
 			s.sortBalanced(cands[keepFirst:], alias, st.cfg)
 		case "cost":
 			s.sortCost(cands[keepFirst:], alias, st.cfg)
+		case "headroom":
+			s.sortHeadroom(cands[keepFirst:], alias, st.cfg)
+		case "p2c":
+			s.sortP2C(cands[keepFirst:])
 		default:
 			s.sortLatency(cands[keepFirst:])
 		}

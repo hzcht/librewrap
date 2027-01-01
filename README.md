@@ -245,7 +245,9 @@ model. The local alias is never added to a free pool automatically.
   `utc`); aliases bind one via `budget: <name>`. Named-budget paid calls reserve
   durably (fsync + rename) before the upstream request; ledger write failure means
   no call. Pending reserves left by a crash are reconciled on startup (`first_byte`
-  commits the estimate, otherwise released). `/stats.named_budgets` exposes live
+  commits the estimate, otherwise released), and a periodic loop rebuilds
+  in-memory reservations from durable pending entries to detect drift.
+  `/stats.named_budgets` exposes live
   spend and reservations. `budget_guard.warn_at` (default 0.8; 0 disables) adds
   `X-Librewrap-Budget-Warning`, `/metrics` warning gauges, `doctor` warnings and a
   `WARN` marker in `quotas` when spend+reserved reaches the threshold; requests are
@@ -266,7 +268,9 @@ model. The local alias is never added to a free pool automatically.
 - **Selection & quotas.** `balanced` orders within a priority tier by remaining
   quota fraction, then UTC-day provider/model attempts; `latency` orders by
   observed average provider TTFT; `cost` orders by catalog input price (unknown
-  prices last; free pools tie-break on headroom/load). Per-class first-failure
+  prices last; free pools tie-break on headroom/load); `p2c` draws two candidates
+  and promotes the better observed success/TTFT; `headroom` orders by leftover
+  quota fraction times (1 - in-flight fraction). Per-class first-failure
   cooldowns (429 15s, 5xx 60s, network/timeout 90s) double per failure, cap at
   `max_cooldown_sec`, and apply downward jitter (`pool_health.jitter`, default
   0.2). Proactive RPM/RPD limits skip over-limit candidates; `Retry-After`/reset
@@ -279,8 +283,10 @@ model. The local alias is never added to a free pool automatically.
 - **Failover.** Only before the first meaningful SSE `data:` chunk and before any
   client write, bounded by `failover_deadline_sec` (45 s). Optional alias or pool
   entry `max_ttft_sec` overrides the first-token wait and is independent of the
-  failover deadline. After first byte, errors pass through unchanged; per-model
-  `stream_idle_timeout_sec` overrides the default 90 s.
+  failover deadline; reasoning-only SSE deltas reset that timer so thinking
+  models are not cut off before their first content/tool token. After first byte,
+  errors pass through unchanged; per-model `stream_idle_timeout_sec` overrides the
+  default 90 s.
 - **Observability.** Stream breaks are split by cause (`client_cancel`,
   `upstream_eof`, `upstream_reset`, `idle_timeout`, `write_error`, `other`);
   `client_cancel_ratio`, `provider_top1_share`, cached-token counters, sticky
@@ -288,7 +294,10 @@ model. The local alias is never added to a free pool automatically.
   Optional `logging.events_file` appends the same structured events as JSONL.
 - **Sticky sessions, reload, state.** Sticky key chain: header →
   `prompt_cache_key`/`user` → `metadata.session_id`/`conversation_id` →
-  conversation fingerprint → client hash. `watch_config`/`/admin/reload` swap
+  conversation fingerprint → client hash. `sticky.mode: rendezvous` (opt-in)
+  derives a stateless deterministic hash order over live candidates, so the same
+  session key survives restarts without storing pins; default `pin` keeps the
+  in-memory TTL pin and escalation re-stick. `watch_config`/`/admin/reload` swap
   config atomically; optional `server.state_file` persists candidate/provider
   cooldowns, key-index cooldown expiries, quota windows and load counters (no keys,
   prompts or sticky hashes).

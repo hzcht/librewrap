@@ -292,6 +292,7 @@ type StickyConfig struct {
 	Header               string `yaml:"header"`
 	FallbackToClientHash bool   `yaml:"fallback_to_client_hash"`
 	TTLSec               int    `yaml:"ttl_sec"`
+	Mode                 string `yaml:"mode"` // pin (default) | rendezvous
 }
 
 // FallbackPolicy controls pre-first-chunk retries across pool candidates.

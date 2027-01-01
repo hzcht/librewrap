@@ -406,6 +406,8 @@ func serve(cfg *config.Config, guard *budget.Guard, logger *slog.Logger, opts cl
 	}
 	stopState := srv.StartStatePersistence(ctx, stateFlushInterval)
 	defer stopState()
+	stopReconcile := srv.StartBudgetReconcile(ctx, 0)
+	defer stopReconcile()
 	httpServer := &http.Server{
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: time.Duration(cfg.Server.ReadTimeoutSec) * time.Second,

@@ -136,6 +136,34 @@ func (g *Guard) CommitNamed(name, reqID string, reserved, actual float64) error 
 	return g.persistLocked()
 }
 
+// Reconcile rebuilds in-memory reservations from durable pending entries and
+// returns the number of budget reservation values that had drifted. The durable
+// pending map is the source of truth; active reservations are never released.
+func (g *Guard) Reconcile() (int, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	want := make(map[string]int64)
+	for _, p := range g.ledger.Pending {
+		if p != nil && p.Budget != "" {
+			want[p.Budget] += p.Amount
+		}
+	}
+	drift := 0
+	for name, amount := range want {
+		if g.reservedBy[name] != amount {
+			g.reservedBy[name] = amount
+			drift++
+		}
+	}
+	for name, amount := range g.reservedBy {
+		if _, ok := want[name]; !ok && amount != 0 {
+			g.reservedBy[name] = 0
+			drift++
+		}
+	}
+	return drift, nil
+}
+
 // MarkFirstByte records that a paid stream started delivering bytes so a crash
 // reconciliation commits the estimate instead of releasing it.
 func (g *Guard) MarkFirstByte(name, reqID string) error {

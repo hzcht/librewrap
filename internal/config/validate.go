@@ -260,9 +260,9 @@ func (c *Config) validateAliases(add func(string, ...any)) {
 
 func (c *Config) validateAlias(name string, a *Alias, add func(string, ...any)) {
 	switch a.Strategy {
-	case "round_robin", "priority", "balanced", "latency", "cost":
+	case "round_robin", "priority", "balanced", "latency", "cost", "p2c", "headroom":
 	default:
-		add("alias %q: strategy must be \"round_robin\", \"priority\", \"balanced\", \"latency\" or \"cost\" (got %q)", name, a.Strategy)
+		add("alias %q: strategy must be \"round_robin\", \"priority\", \"balanced\", \"latency\", \"cost\", \"p2c\" or \"headroom\" (got %q)", name, a.Strategy)
 	}
 	if a.Budget != "" {
 		if _, ok := c.BudgetGuard.Budgets[a.Budget]; !ok {
@@ -287,6 +287,11 @@ func (c *Config) validateAlias(name string, a *Alias, add func(string, ...any)) 
 	}
 	if a.Sticky.Enabled && (a.Sticky.TTLSec <= 0 || a.Sticky.Header == "") {
 		add("alias %q: sticky requires header and positive ttl_sec", name)
+	}
+	switch a.Sticky.Mode {
+	case "", "pin", "rendezvous":
+	default:
+		add("alias %q: sticky.mode must be \"pin\" or \"rendezvous\" (got %q)", name, a.Sticky.Mode)
 	}
 	if a.ContextWindow < 0 || a.MaxOutputTokens < 0 {
 		add("alias %q: context_window and max_output_tokens must be non-negative", name)

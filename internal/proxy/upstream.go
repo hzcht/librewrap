@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -851,46 +852,130 @@ func (s *Server) relayStream(ctx context.Context, w http.ResponseWriter, resp *h
 	}
 }
 
+type sseLineKind int
+
+const (
+	sseLineIgnore sseLineKind = iota
+	sseLineReasoning
+	sseLineFirstToken
+)
+
+// classifySSELine separates reasoning-only deltas from the first substantive
+// token (content, refusal or tool-call data). Reasoning chunks are heartbeats
+// that keep a thinking model alive without completing the first-token wait.
+func classifySSELine(line []byte) sseLineKind {
+	if !isMeaningfulSSELine(line) {
+		return sseLineIgnore
+	}
+	t := bytes.TrimSpace(line)
+	payload := bytes.TrimSpace(t[len("data:"):])
+	var chunk sseOutputChunk
+	if err := json.Unmarshal(payload, &chunk); err != nil {
+		return sseLineFirstToken
+	}
+	reasoning := false
+	for _, choice := range chunk.Choices {
+		d := choice.Delta
+		if d.Content != "" || d.Refusal != "" {
+			return sseLineFirstToken
+		}
+		for _, tc := range d.ToolCalls {
+			if tc.ID != "" || tc.Function.Name != "" || tc.Function.Arguments != "" {
+				return sseLineFirstToken
+			}
+		}
+		if d.ReasoningContent != "" {
+			reasoning = true
+		}
+	}
+	if reasoning {
+		return sseLineReasoning
+	}
+	return sseLineFirstToken
+}
+
 func waitForFirstSSE(ctx context.Context, resp *http.Response, br *bufio.Reader, timeout time.Duration) (firstLineRead, error) {
 	if timeout <= 0 {
 		timeout = defaultFirstTokenWait
 	}
-	firstCh := make(chan firstLineRead, 1) // buffered so the producer never blocks after timeout
-	// Lifecycle: exits after one send to firstCh (first meaningful line or read error).
-	go func() { firstCh <- readFirstMeaningfulSSE(br) }()
+	heartbeat := make(chan struct{})
+	resultCh := make(chan firstLineRead, 1)
+	done := make(chan struct{})
+	defer close(done)
+	// Lifecycle: exits after sending one result (first substantive line or read error)
+	// or when done is closed after the wait returns. It never prefetches past the
+	// first substantive line, so the relay reader sees the remaining bytes.
+	go func() {
+		var pre []byte
+		for {
+			line, err := br.ReadBytes('\n')
+			if len(line) > 0 {
+				switch classifySSELine(line) {
+				case sseLineReasoning:
+					pre = append(pre, line...)
+					if err == nil {
+						select {
+						case heartbeat <- struct{}{}:
+						case <-done:
+							return
+						}
+						continue
+					}
+				case sseLineIgnore:
+					pre = append(pre, line...)
+					if err == nil {
+						continue
+					}
+				case sseLineFirstToken:
+					select {
+					case resultCh <- firstLineRead{pre: pre, line: line}:
+					case <-done:
+					}
+					return
+				}
+			}
+			if err != nil {
+				if err == io.EOF && len(line) == 0 {
+					err = io.ErrUnexpectedEOF
+				}
+				select {
+				case resultCh <- firstLineRead{pre: pre, err: err}:
+				case <-done:
+				}
+				return
+			}
+		}
+	}()
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
-	select {
-	case fr := <-firstCh:
-		if len(fr.line) == 0 {
-			if fr.err == nil {
-				fr.err = io.ErrUnexpectedEOF
+	resetTimer := func() {
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
 			}
-			return firstLineRead{}, fmt.Errorf("upstream stream ended before first data chunk: %w", fr.err)
 		}
-		return fr, nil
-	case <-timer.C:
-		// Closing the body unblocks the reader goroutine; its send fits in the buffered channel.
-		closeBody(resp.Body)
-		return firstLineRead{}, fmt.Errorf("upstream first token timeout after %s", timeout)
-	case <-ctx.Done():
-		closeBody(resp.Body)
-		return firstLineRead{}, ctx.Err()
+		timer.Reset(timeout)
 	}
-}
-
-func readFirstMeaningfulSSE(br *bufio.Reader) firstLineRead {
-	var pre []byte
 	for {
-		line, err := br.ReadBytes('\n')
-		if len(line) > 0 && isMeaningfulSSELine(line) {
-			return firstLineRead{pre: pre, line: line}
-		}
-		if len(line) > 0 {
-			pre = append(pre, line...)
-		}
-		if err != nil {
-			return firstLineRead{pre: pre, err: err}
+		select {
+		case <-ctx.Done():
+			closeBody(resp.Body)
+			return firstLineRead{}, ctx.Err()
+		case <-timer.C:
+			// Closing the body unblocks the reader goroutine.
+			closeBody(resp.Body)
+			return firstLineRead{}, fmt.Errorf("upstream first token timeout after %s", timeout)
+		case <-heartbeat:
+			resetTimer()
+		case fr := <-resultCh:
+			if len(fr.line) == 0 {
+				if fr.err == nil {
+					fr.err = io.ErrUnexpectedEOF
+				}
+				return firstLineRead{}, fmt.Errorf("upstream stream ended before first data chunk: %w", fr.err)
+			}
+			return fr, nil
 		}
 	}
 }

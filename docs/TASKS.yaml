@@ -106,28 +106,28 @@ tasks:
   - id: rendezvous-sticky
     version: v0.11
     area: routing
-    status: planned
+    status: done
     effort: M
     summary: "Stateless hash(session)->rendezvous order over live candidates; no durable sticky pins."
     verify: "go test ./internal/proxy -run Rendezvous"
   - id: p2c-headroom
     version: v0.11
     area: routing
-    status: planned
+    status: done
     effort: M
     summary: "p2c and headroom selection strategies on top of current balanced/latency/cost."
     verify: "go test ./internal/proxy -run 'TestP2C|TestHeadroom'"
   - id: reasoning-ttft-reset
     version: v0.11
     area: routing
-    status: planned
+    status: done
     effort: S
     summary: "First meaningful-token timeout restarted by reasoning deltas."
     verify: "go test ./internal/proxy -run Reasoning"
   - id: periodic-reconcile
     version: v0.11
     area: money
-    status: planned
+    status: done
     effort: S
     summary: "Periodic in-memory vs ledger/events drift check, not only startup reconciliation."
     verify: "go test ./internal/budget -run Reconcile"

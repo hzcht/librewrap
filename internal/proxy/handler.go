@@ -349,7 +349,7 @@ func (s *Server) finishChat(st *serverState, logger *slog.Logger, start time.Tim
 	if res.quota {
 		s.stats.recordQuotaExhausted(res.chosen.provider)
 	}
-	if plan.alias.Sticky.Enabled && plan.sessionKey != "" {
+	if plan.alias.Sticky.Enabled && plan.alias.Sticky.Mode != "rendezvous" && plan.sessionKey != "" {
 		s.pinWithLineage(plan.aliasName, plan.sessionKey, res.chosen.provider, res.chosen.model,
 			time.Duration(plan.alias.Sticky.TTLSec)*time.Second, plan.req)
 	}

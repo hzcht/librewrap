@@ -38,6 +38,14 @@ versions track `buildVersion` in `cmd/librewrap/main.go`.
   to computed cooldowns. Retry-After is not jittered.
 - Preflight input-token estimate uses the LLM0 message-framing formula
   `sum(len(role) + len(content) + 4) / 4` with raw-body fallback.
+- v0.11 routing: `strategy: p2c` (power of two choices by observed
+  success/TTFT), `strategy: headroom` (leftover quota × (1 - in-flight)), and
+  opt-in stateless `sticky.mode: rendezvous` (deterministic session hash over
+  live candidates, no stored pins).
+- First-token timeout resets on reasoning-only SSE deltas so thinking models are
+  not cut off before their first content/tool token.
+- Periodic budget reconciliation rebuilds in-memory reservations from durable
+  pending entries and logs drift (in addition to startup crash reconciliation).
 - Added reflection tests enforcing that persisted ledger/state/recent-request
   schemas contain no body-capable fields, and `bench/` with a fake-upstream load
   matrix and proxy-overhead benchmarks.

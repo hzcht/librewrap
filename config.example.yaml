@@ -278,12 +278,14 @@ aliases:
   # parked until reset and skipped for the rest of the request.
   librewrap/free:
     type: "pool"
-    # round_robin | priority | balanced | latency | cost. balanced spreads new
-    # sessions across least-used providers/models within each priority tier (sticky
-    # pins stay first); balances use UTC-day attempt counters. latency orders by
-    # observed average provider TTFT (unknown providers stay after measured ones).
-    # cost orders by catalog input price (unknown prices last; free pools tie-break
-    # on headroom/load like balanced).
+    # round_robin | priority | balanced | latency | cost | p2c | headroom. balanced
+    # spreads new sessions across least-used providers/models within each priority
+    # tier (sticky pins stay first); balances use UTC-day attempt counters. latency
+    # orders by observed average provider TTFT (unknown providers stay after
+    # measured ones). cost orders by catalog input price (unknown prices last; free
+    # pools tie-break on headroom/load like balanced). p2c draws two candidates and
+    # promotes the better observed success/TTFT; headroom orders by leftover quota
+    # fraction times (1 - in-flight fraction).
     strategy: "balanced"
     # Optional first-token wait override (seconds), independent of failover_deadline_sec;
     # also accepted per pool entry. Useful for slow reasoning models.
@@ -297,6 +299,9 @@ aliases:
       # then client hash. Values are never logged.
       fallback_to_client_hash: true
       ttl_sec: 3600
+      # mode: pin (default in-memory TTL pin) | rendezvous (stateless deterministic
+      # hash of the session key over live candidates; survives restarts with no state).
+      # mode: rendezvous
     # Optional reporting override for /v1/models and `librewrap opencode-config`.
     # Without an override a pool reports the minimum positive value across its
     # candidates. Keep these in sync with opencode.jsonc; doctor warns on mismatch.

@@ -79,13 +79,19 @@ cmd/librewrap  ──►  internal/proxy  ──►  internal/config
      `latency` orders by lowest observed average provider TTFT (providers without
      samples stay after measured ones in config order); `cost` orders by catalog
      input price, then output price, unknown prices last, then balanced-style
-     headroom/load tie-breaks.
+     headroom/load tie-breaks; `p2c` repeatedly draws two candidates and promotes
+     the better observed success/TTFT; `headroom` orders by leftover quota
+     fraction times (1 - in-flight fraction). With `sticky.mode: rendezvous`,
+     live candidates are ordered by descending `sha256(sessionKey|provider|model)`
+     rendezvous score instead of strategy/pin order, and no pin state is stored.
    - For pools with `pool_health` enabled, drop cooling candidates; if none remain
      return 429/502 with `Retry-After` from the earliest cooldown and skip upstream.
    - Drop providers over their proactive `max_requests_per_minute`/
      `max_requests_per_day` guard; if all are blocked return 429
      `free_pool_exhausted` with `Retry-After` (earliest reset) and `attempts=0`.
-   - Apply `balanced`/`latency`/`cost` ordering (skipped for the pinned first entry), then
+   - Apply strategy ordering (`balanced`/`latency`/`cost`/`p2c`/`headroom`; skipped
+     for the pinned first entry; `rendezvous` sticky replaces it with stateless
+     hash order), then
      `fallback_policy.max_retries` (nil = all), then soft-deprioritize providers with
      a recent 429/401/403/5xx/transport issue for 30s without removing candidates.
    - `planChat` filters by technical capabilities (tools support when the request has
@@ -325,8 +331,13 @@ included.
 - Named-budget reservation is synchronous and durable (fsync + atomic rename) before
   the paid call, released or committed exactly once, and fail-closed on ledger write
   errors. Pending reservations survive crashes and are reconciled at startup
-  (`first_byte` commits the estimate, others are released). The ledger is replaced
+  (`first_byte` commits the estimate, others are released). A periodic hourly
+  reconcile loop rebuilds in-memory reservations from durable pending entries and
+  logs drift without releasing active reservations. The ledger is replaced
   atomically under a mutex; pending reservations are keyed by request ID.
+- Streaming first-token wait is reset by reasoning-only SSE deltas; the first
+  substantive content/refusal/tool-call delta completes it. The pre-token
+  reasoning lines are relayed with the first substantive line.
 - Provider currencies must match `budget_guard.currency`; no FX conversion.
 - Upstream routing is explicit per provider: `proxy_url`, then global `proxy.url`;
   `"direct"` disables proxying and empty follows environment proxy variables. The
@@ -377,8 +388,10 @@ included.
   summing, named-budget `on_cap` downgrade/warn, ladder escalation/budget denial/`escalate_on`/min-reserve
   and first-byte behavior, `param_dialect`/`supports_stream_options`/per-model idle
   timeout, passive rate hints, sticky/body session keys and compaction lineage,
-  round-robin/priority/balanced/latency/cost, per-request provider filter and
-  fallback-none headers, per-key usage `/stats` counters, per-class cooldowns and jitter,
+  round-robin/priority/balanced/latency/cost/p2c/headroom, rendezvous sticky,
+  reasoning-reset first-token wait, per-request provider filter and
+  fallback-none headers, per-key usage `/stats` counters, periodic reservation
+  reconciliation, per-class cooldowns and jitter,
   message-framing input estimates, persisted-schema privacy allowlists,
   stream timing/errors, usage fallback, unexpected
   cost, bad tool JSON, TTFT/recent stats, reload/shutdown/auth, explicit proxy

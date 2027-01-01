@@ -85,18 +85,20 @@ func (s *Server) recordAttemptLoad(provider, model string, now time.Time) {
 }
 
 type poolSortData struct {
-	priorities map[string]int
-	provLoad   map[string]int64
-	modLoad    map[string]int64
-	provFrac   map[string]float64
+	priorities   map[string]int
+	provLoad     map[string]int64
+	modLoad      map[string]int64
+	provFrac     map[string]float64
+	provHeadroom map[string]float64
 }
 
 func (s *Server) snapshotPoolSortData(cands []candidate, alias *config.Alias, cfg *config.Config) poolSortData {
 	d := poolSortData{
-		priorities: make(map[string]int, len(alias.Pool)),
-		provLoad:   make(map[string]int64, len(cands)),
-		modLoad:    make(map[string]int64, len(cands)),
-		provFrac:   make(map[string]float64, len(cands)),
+		priorities:   make(map[string]int, len(alias.Pool)),
+		provLoad:     make(map[string]int64, len(cands)),
+		modLoad:      make(map[string]int64, len(cands)),
+		provFrac:     make(map[string]float64, len(cands)),
+		provHeadroom: make(map[string]float64, len(cands)),
 	}
 	for _, e := range alias.Pool {
 		d.priorities[healthKey(candidate{provider: e.Provider, model: e.Model})] = e.Priority
@@ -128,6 +130,17 @@ func (s *Server) snapshotPoolSortData(cands []candidate, alias *config.Alias, cf
 				frac = 0
 			}
 			d.provFrac[c.provider] = frac
+			inflight := 0.0
+			if st := s.currentState(); st != nil {
+				if sem := st.provSem[c.provider]; sem != nil && cap(sem) > 0 {
+					inflight = float64(len(sem)) / float64(cap(sem))
+				}
+			}
+			headroom := frac * (1 - inflight)
+			if headroom < 0 {
+				headroom = 0
+			}
+			d.provHeadroom[c.provider] = headroom
 		}
 	}
 	return d
@@ -206,6 +219,108 @@ func (s *Server) sortCost(cands []candidate, alias *config.Alias, cfg *config.Co
 		}
 		return d.modLoad[ki] < d.modLoad[kj]
 	})
+}
+
+// sortHeadroom orders candidates by leftover quota multiplied by
+// (1 - in-flight fraction), within priority tiers. It is the explicit
+// scarcity-aware strategy name for proactive quota and concurrency pressure.
+func (s *Server) sortHeadroom(cands []candidate, alias *config.Alias, cfg *config.Config) {
+	if len(cands) < 2 {
+		return
+	}
+	d := s.snapshotPoolSortData(cands, alias, cfg)
+	sort.SliceStable(cands, func(i, j int) bool {
+		ki, kj := healthKey(cands[i]), healthKey(cands[j])
+		pi, pj := d.priorities[ki], d.priorities[kj]
+		if pi != pj {
+			return pi < pj
+		}
+		hi, hj := d.provHeadroom[cands[i].provider], d.provHeadroom[cands[j].provider]
+		if hi != hj {
+			return hi > hj
+		}
+		fi, fj := d.provFrac[cands[i].provider], d.provFrac[cands[j].provider]
+		if fi != fj {
+			return fi > fj
+		}
+		li, lj := d.provLoad[cands[i].provider], d.provLoad[cands[j].provider]
+		if li != lj {
+			return li < lj
+		}
+		return d.modLoad[ki] < d.modLoad[kj]
+	})
+}
+
+type p2cProviderStats struct {
+	ttft     float64
+	hasTTFT  bool
+	success  float64
+	attempts int64
+}
+
+// sortP2C repeatedly draws two candidates and promotes the better one by
+// observed success ratio, then observed TTFT. With two candidates the choice is
+// deterministic; with more candidates it is randomized (power of two choices).
+func (s *Server) sortP2C(cands []candidate) {
+	if len(cands) < 2 {
+		return
+	}
+	stats := s.stats.providerP2CStats()
+	remaining := append([]candidate{}, cands...)
+	ordered := make([]candidate, 0, len(cands))
+	for len(remaining) > 1 {
+		i, j := randomPair(len(remaining))
+		winner := i
+		if p2cBetter(stats[remaining[j].provider], stats[remaining[i].provider]) {
+			winner = j
+		}
+		ordered = append(ordered, remaining[winner])
+		remaining = append(remaining[:winner], remaining[winner+1:]...)
+	}
+	if len(remaining) == 1 {
+		ordered = append(ordered, remaining[0])
+	}
+	copy(cands, ordered)
+}
+
+func p2cBetter(a, b p2cProviderStats) bool {
+	if a.attempts == 0 && b.attempts > 0 {
+		return false
+	}
+	if b.attempts == 0 && a.attempts > 0 {
+		return true
+	}
+	if a.success != b.success {
+		return a.success > b.success
+	}
+	if a.hasTTFT != b.hasTTFT {
+		return a.hasTTFT
+	}
+	if a.hasTTFT && a.ttft != b.ttft {
+		return a.ttft < b.ttft
+	}
+	return false
+}
+
+func randomPair(n int) (int, int) {
+	a := int(randomFloat() * float64(n))
+	if a >= n {
+		a = n - 1
+	}
+	if a < 0 {
+		a = 0
+	}
+	b := int(randomFloat() * float64(n-1))
+	if b >= n-1 {
+		b = n - 2
+	}
+	if b < 0 {
+		b = 0
+	}
+	if b >= a {
+		b++
+	}
+	return a, b
 }
 
 // sortLatency orders candidates by observed average provider TTFT. Providers

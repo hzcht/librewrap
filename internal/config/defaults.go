@@ -140,6 +140,9 @@ func (c *Config) applyAliasDefaults() {
 		if a.Sticky.TTLSec <= 0 {
 			a.Sticky.TTLSec = 3600
 		}
+		if a.Sticky.Mode == "" {
+			a.Sticky.Mode = "pin"
+		}
 		if len(a.FallbackPolicy.RetryOnStatus) == 0 {
 			a.FallbackPolicy.RetryOnStatus = []int{404, 429, 500, 502, 503, 504}
 		}
