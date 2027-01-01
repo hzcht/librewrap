@@ -112,7 +112,8 @@ func (s *Server) planChat(st *serverState, w http.ResponseWriter, r *http.Reques
 			logger.Info("sticky session key source", "request_id", requestID, "alias", modelName, "source", source)
 		}
 	}
-	cands, cooling, allCooling := s.selectCandidates(st, modelName, alias, sessionKey, req)
+	filter := parseRouteHeaders(r)
+	cands, cooling, allCooling := s.selectCandidatesFiltered(st, modelName, alias, sessionKey, req, filter)
 	if allCooling {
 		fail := upstreamFailure{status: http.StatusBadGateway}
 		if cooling.saw429 {
@@ -127,6 +128,12 @@ func (s *Server) planChat(st *serverState, w http.ResponseWriter, r *http.Reques
 		return chatPlan{}, "", false
 	}
 	if len(cands) == 0 {
+		if !filter.empty() {
+			writeAPIError(w, http.StatusBadRequest, "invalid_request_error", "provider_filtered_out",
+				fmt.Sprintf("provider filter excluded all candidates for %q", modelName))
+			s.preflightFail(logger, start, requestID, modelName, "provider_filtered_out", http.StatusBadRequest, candidate{}, 0)
+			return chatPlan{}, "", false
+		}
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "no_candidates", "no upstream candidates configured")
 		s.preflightFail(logger, start, requestID, modelName, "no_candidates", http.StatusInternalServerError, candidate{}, 0)
 		return chatPlan{}, "", false
@@ -313,6 +320,7 @@ func (s *Server) finishChat(st *serverState, logger *slog.Logger, start time.Tim
 	s.commitChatBudget(plan, requestID, actual, logger)
 	s.recordOutcome(st, start, requestID, plan, res, promptToks, completionToks, actual)
 	s.stats.recordProviderUsage(res.chosen.provider, promptToks, completionToks, actual)
+	s.stats.recordKeyUsage(res.chosen.provider, res.keyIdx, promptToks, completionToks, actual)
 	s.stats.recordProviderTTFT(res.chosen.provider, res.ttftMS)
 	s.stats.recordCachedTokens(plan.aliasName, res.chosen.provider, res.usage.cachedPromptTokens())
 

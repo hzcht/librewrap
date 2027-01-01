@@ -45,6 +45,7 @@ type attemptResult struct {
 	lastUpstreamStatus int
 	retryAfter         string
 	written            bool
+	keyIdx             int
 }
 
 type responseMeta struct {
@@ -140,7 +141,12 @@ func (s *Server) attemptCandidatesOpt(st *serverState, ctx context.Context, w ht
 		keys := prov.EffectiveAPIKeys()
 		key := prov.APIKey
 		keyIdx := -1
-		if len(keys) > 1 {
+		switch len(keys) {
+		case 0:
+		case 1:
+			key = keys[0]
+			keyIdx = 0
+		default:
 			idx, chosenKey, ok := s.pickKey(cand.provider, keys)
 			if !ok {
 				skipProviders[cand.provider] = true
@@ -175,6 +181,7 @@ func (s *Server) attemptCandidatesOpt(st *serverState, ctx context.Context, w ht
 		switch out.kind {
 		case outcomeSuccess:
 			s.stats.recordAttempt(cand.provider, true)
+			s.stats.recordKeyAttempt(cand.provider, keyIdx, true)
 			s.recordRateHint(cand.provider, out.rateRemaining, out.rateReset)
 			s.noteCandidateSuccess(alias, cand)
 			streamBreak := false
@@ -209,9 +216,11 @@ func (s *Server) attemptCandidatesOpt(st *serverState, ctx context.Context, w ht
 				outputChars: out.outputChars, err: out.err, ttftMS: out.ttftMS,
 				badToolCalls: out.badToolCalls, badToolDeltas: out.badToolDeltas, route: route,
 				streamBreak: streamBreak, streamBreakCause: breakCause, lastErrorClass: breakClass,
+				keyIdx: keyIdx,
 			}
 		case outcomeRetryable:
 			s.stats.recordAttempt(cand.provider, false)
+			s.stats.recordKeyAttempt(cand.provider, keyIdx, false)
 			class := retryableFailureClass(out.err)
 			logAttemptFailure(logger, requestID, aliasName, cand, attempts, out.status, class, attemptDurationMS, out.retryAfter, 0, out.err)
 			if keyIdx >= 0 && (out.status == http.StatusTooManyRequests || out.status == http.StatusUnauthorized || out.status == http.StatusForbidden) {
@@ -232,6 +241,7 @@ func (s *Server) attemptCandidatesOpt(st *serverState, ctx context.Context, w ht
 			continue
 		case outcomeUpstreamError:
 			s.stats.recordAttempt(cand.provider, false)
+			s.stats.recordKeyAttempt(cand.provider, keyIdx, false)
 			retry, skipProvider, quota, resetDelay := classifyFailure(out.status, out.body, out.retryAfter, alias.FallbackPolicy.RetryOnStatus, s.now())
 			class := failureClassForStatus(out.status, quota, out.body)
 			logAttemptFailure(logger, requestID, aliasName, cand, attempts, out.status, class, attemptDurationMS, out.retryAfter, resetDelay, nil)

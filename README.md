@@ -59,6 +59,10 @@ sequenceDiagram
 | A budget controller: named budgets, reserve → commit ledger, hard caps | An orchestrator: no DAG, decomposition or prompt rewriting |
 | One local endpoint for all aliases and clients | A cloud proxy; keys and prompts stay on your machine |
 
+Trust boundary: **official API keys only** — no subscription/OAuth routing, no
+shared keys and no relay backends. The three things free-only routers lack: a
+durable budget ledger, an explicit paid ladder, and OpenCode-native setup.
+
 ## How it compares
 
 | Project | Shape | Free-tier failover | Paid budget ladder | OpenCode setup | Notes |
@@ -296,7 +300,7 @@ model. The local alias is never added to a free pool automatically.
 | `GET /healthz` | `{"status":"ok","service":"librewrap","version":"0.9.3",...}` |
 | `GET /v1/models` | Aliases with `context_length` and `max_output_tokens` |
 | `POST /v1/chat/completions` | Raw JSON pass-through; SSE streaming supported |
-| `GET /stats` | Counters, cooldowns, named budgets, provider usage and rate hints, stream-break causes, cached tokens, sticky sources, reload status, recent 50 requests |
+| `GET /stats` | Counters, cooldowns, named budgets, provider usage and rate hints, per-key daily usage (`key_usage`), stream-break causes, cached tokens, sticky sources, reload status, recent 50 requests |
 | `GET /metrics` | Prometheus text metrics for counters, cooldowns, key pools, budgets, provider quotas, stream-break causes, client-cancel ratio and top-1 concentration; loopback or bearer like `/stats` |
 | `POST /admin/reload` / `POST /admin/shutdown` | Hot reload or graceful stop; loopback or bearer |
 
@@ -306,10 +310,16 @@ current provider key) before relay; successful responses are never modified.
 
 Errors use the OpenAI API error format
 (`{"error": {"message": "...", "type": "...", "code": "..."}}`): 400
-`invalid_json`/`invalid_body`/`context_length_exceeded`/`no_tools_capable_model`,
-401 `invalid_api_key`, 402 `budget_exhausted`/`payment_required`, 403
-`forbidden`, 404 `model_not_found`, 429 `free_pool_exhausted`,
-502 `upstream_unavailable`. Response headers include `X-Request-ID`,
+`invalid_json`/`invalid_body`/`context_length_exceeded`/`no_tools_capable_model`/
+`provider_filtered_out`, 401 `invalid_api_key`, 402
+`budget_exhausted`/`payment_required`, 403 `forbidden`, 404 `model_not_found`,
+429 `free_pool_exhausted`, 502 `upstream_unavailable`.
+
+Per-request routing headers are never persisted: `X-Librewrap-Only-Providers` and
+`X-Librewrap-Exclude-Providers` take comma-separated provider names, and
+`X-Librewrap-Fallback: none` disables pool failover and ladder escalation for that
+request (exactly one candidate/tier, honest failure). Excluding a pinned provider
+re-pins the session on the next success. Response headers include `X-Request-ID`,
 `X-Librewrap-Provider`, `X-Librewrap-Model`, `X-Librewrap-Attempts`,
 `X-Librewrap-Cost`, `X-Librewrap-TTFT-Ms`, `X-Librewrap-Tier`,
 `X-Librewrap-Escalated`/`X-Librewrap-Escalation-Reason`,
@@ -341,6 +351,8 @@ Errors use the OpenAI API error format
 - [`docs/ARCH.md`](docs/ARCH.md) — boundaries, request flow, invariants, failure table
 - [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) — layout, tests, verification gate, extension guide
 - [`docs/FREE_MODELS.md`](docs/FREE_MODELS.md) — verified providers, guards, prices
+- [`docs/providers.json`](docs/providers.json) — machine-readable dated/sourced provider feed
+- [`docs/TASKS.yaml`](docs/TASKS.yaml) — roadmap with machine-checkable verification commands
 - [`docs/FIELD_REPORT_2026-12.md`](docs/FIELD_REPORT_2026-12.md) — real traffic, cost and latency snapshot
 - [`CHANGELOG.md`](CHANGELOG.md) — release history
 - [`config.example.yaml`](config.example.yaml) — full configuration schema

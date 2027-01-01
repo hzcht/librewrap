@@ -6,6 +6,10 @@ verified and why some providers are not routed. Quotas, model ids and prices cha
 re-check with `librewrap probe --tools --stream` and `librewrap doctor` before relying on a
 model. No secrets are stored here.
 
+A machine-readable, dated and sourced feed of the same free providers is
+available at [`docs/providers.json`](providers.json)
+(`schema: librewrap.providers.v1`, updated 2027-01-02).
+
 ## Free pools
 
 Zero-cost providers routed into `librewrap/free`, `librewrap/free-fast` and/or

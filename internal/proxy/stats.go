@@ -3,6 +3,7 @@ package proxy
 import (
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -67,6 +68,20 @@ type keyPoolInfo struct {
 	Cooling int `json:"cooling"`
 }
 
+type keyUsageCounters struct {
+	Attempts         int64   `json:"attempts"`
+	Requests         int64   `json:"requests"`
+	Errors           int64   `json:"errors"`
+	PromptTokens     int64   `json:"prompt_tokens"`
+	CompletionTokens int64   `json:"completion_tokens"`
+	Cost             float64 `json:"cost"`
+}
+
+type keyUsageReport struct {
+	Day  string                      `json:"day"`
+	Keys map[string]keyUsageCounters `json:"keys"`
+}
+
 // statsTracker keeps process-local counters for GET /stats. The budget ledger
 // is never duplicated here; /stats reads it from the Guard on every call.
 type statsTracker struct {
@@ -89,6 +104,8 @@ type statsTracker struct {
 	cachedPromptTokensTotal int64
 	stickySources           map[string]int64
 	reloads                 map[string]int64
+	keyUsageDay             string
+	keyUsage                map[string]map[string]keyUsageCounters
 	lastReloadError         string
 	lastReloadAt            time.Time
 }
@@ -117,6 +134,8 @@ func newStatsTracker(cfg *config.Config, now time.Time) *statsTracker {
 		streamBreakCauses: map[string]int64{},
 		stickySources:     map[string]int64{},
 		reloads:           map[string]int64{},
+		keyUsage:          map[string]map[string]keyUsageCounters{},
+		keyUsageDay:       now.UTC().Format("2006-01-02"),
 	}
 	for name := range cfg.Aliases {
 		t.aliases[name] = &counters{}
@@ -203,6 +222,80 @@ func (t *statsTracker) recordAttempt(provider string, success bool) {
 	} else {
 		c.Errors++
 	}
+}
+
+func (t *statsTracker) keyUsageProviderLocked(provider string, now time.Time) map[string]keyUsageCounters {
+	day := now.UTC().Format("2006-01-02")
+	if t.keyUsageDay != day {
+		t.keyUsageDay = day
+		t.keyUsage = map[string]map[string]keyUsageCounters{}
+	}
+	keys := t.keyUsage[provider]
+	if keys == nil {
+		keys = map[string]keyUsageCounters{}
+		t.keyUsage[provider] = keys
+	}
+	return keys
+}
+
+// recordKeyAttempt counts one upstream attempt against a provider key index.
+// Key values and hashes never enter the counters or /stats.
+func (t *statsTracker) recordKeyAttempt(provider string, keyIdx int, success bool) {
+	if provider == "" || keyIdx < 0 {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	keys := t.keyUsageProviderLocked(provider, time.Now())
+	slot := strconv.Itoa(keyIdx)
+	c := keys[slot]
+	c.Attempts++
+	if success {
+		c.Requests++
+	} else {
+		c.Errors++
+	}
+	keys[slot] = c
+}
+
+// recordKeyUsage attributes successful request tokens and cost to the key that
+// served it, resetting counters on the UTC day boundary.
+func (t *statsTracker) recordKeyUsage(provider string, keyIdx int, promptTokens, completionTokens int, cost float64) {
+	if provider == "" || keyIdx < 0 || (promptTokens <= 0 && completionTokens <= 0 && cost <= 0) {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	keys := t.keyUsageProviderLocked(provider, time.Now())
+	slot := strconv.Itoa(keyIdx)
+	c := keys[slot]
+	c.PromptTokens += int64(promptTokens)
+	c.CompletionTokens += int64(completionTokens)
+	c.Cost += cost
+	keys[slot] = c
+}
+
+func (t *statsTracker) snapshotKeyUsage() map[string]keyUsageReport {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.keyUsageDay != time.Now().UTC().Format("2006-01-02") || len(t.keyUsage) == 0 {
+		return nil
+	}
+	out := make(map[string]keyUsageReport, len(t.keyUsage))
+	for provider, keys := range t.keyUsage {
+		if len(keys) == 0 {
+			continue
+		}
+		cp := make(map[string]keyUsageCounters, len(keys))
+		for slot, c := range keys {
+			cp[slot] = c
+		}
+		out[provider] = keyUsageReport{Day: t.keyUsageDay, Keys: cp}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func (t *statsTracker) recordProviderUsage(provider string, promptTokens, completionTokens int, cost float64) {
@@ -401,6 +494,7 @@ type statsResponse struct {
 	QuotaExhaustedTotal     int64                           `json:"quota_exhausted_total"`
 	StreamBreaksTotal       int64                           `json:"stream_breaks_total"`
 	ProviderKeys            map[string]keyPoolInfo          `json:"provider_keys,omitempty"`
+	KeyUsage                map[string]keyUsageReport       `json:"key_usage,omitempty"`
 	ProviderCooldowns       map[string]providerCooldownInfo `json:"provider_cooldowns,omitempty"`
 	ProviderUsage           map[string]providerQuotaInfo    `json:"provider_usage,omitempty"`
 	CachedPromptTokensTotal int64                           `json:"cached_prompt_tokens_total"`
@@ -440,6 +534,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		QuotaExhaustedTotal:     quota,
 		StreamBreaksTotal:       streamBreaks,
 		ProviderKeys:            keys,
+		KeyUsage:                s.stats.snapshotKeyUsage(),
 		ProviderCooldowns:       h.providerCooldownSnapshot(),
 		ProviderUsage:           s.providerUsageSnapshot(st.cfg),
 		CachedPromptTokensTotal: extras.CachedPromptTokensTotal,

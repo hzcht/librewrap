@@ -66,6 +66,12 @@ cmd/librewrap  ──►  internal/proxy  ──►  internal/config
    and counted per request in `/stats.sticky_source_counts` and
    `librewrap_sticky_source_total{source=...}`.
 5. Candidate selection:
+   - Per-request routing metadata: `X-Librewrap-Only-Providers` and
+     `X-Librewrap-Exclude-Providers` filter pool/direct candidates by provider
+     before selection (exclude wins; if everything is excluded return 400
+     `provider_filtered_out`); `X-Librewrap-Fallback: none` keeps only the first
+     selected pool candidate and suppresses ladder escalation for that request.
+     Filtering a pinned provider drops the pin and the next success re-pins.
    - Sticky pin moves to the front when present; otherwise `round_robin` rotates
      candidates, `priority` keeps config order, `balanced` later orders within
      each priority tier by highest remaining proactive quota fraction, then fewest
@@ -242,6 +248,8 @@ reservations), comparable alias/provider counters (`requests`,
 sums/count, `bad_tool_json`, `bad_tool_delta`, `unexpected_cost`, `quota_exhausted`,
 `stream_breaks`, `client_cancels`), sorted cooldowns (including `reason` and `cooling_until`),
 `provider_cooldowns` (active provider-wide quota/key-invalid cooldowns),
+`key_usage` (per-provider daily attempt/request/token/cost counters by key index;
+key values and hashes are never exposed),
 `provider_usage` (proactive quota limits/usage/reset countdowns plus passive
 `rate_limit_remaining`/`rate_limit_reset` hints), newest-first 50-entry
 `recent_requests` ring (no bodies/keys, includes `stream_break` and
@@ -325,6 +333,10 @@ included.
   same route applies to `librewrap probe` and `librewrap doctor` (labels only in output).
 - Secrets appear only as `${ENV}` references (including every `api_keys` element);
   literal keys fail at config load. Key values/hashes are never logged or exposed.
+  Per-key `/stats.key_usage` reports only key indices, daily attempts/requests,
+  tokens and cost. Official API keys only: no subscription/OAuth routing, shared
+  keys or relay backends. Release artifacts are checksummed and build-provenance
+  attested in CI.
   Loopback providers may omit `api_key`; non-retryable upstream error bodies are
   scrubbed of credential patterns/current key before relay (success bodies untouched).
 - Optional local tier: a loopback OpenAI-compatible provider with `runtime:
@@ -365,7 +377,8 @@ included.
   summing, named-budget `on_cap` downgrade/warn, ladder escalation/budget denial/`escalate_on`/min-reserve
   and first-byte behavior, `param_dialect`/`supports_stream_options`/per-model idle
   timeout, passive rate hints, sticky/body session keys and compaction lineage,
-  round-robin/priority/balanced/latency/cost, per-class cooldowns and jitter,
+  round-robin/priority/balanced/latency/cost, per-request provider filter and
+  fallback-none headers, per-key usage `/stats` counters, per-class cooldowns and jitter,
   message-framing input estimates, persisted-schema privacy allowlists,
   stream timing/errors, usage fallback, unexpected
   cost, bad tool JSON, TTFT/recent stats, reload/shutdown/auth, explicit proxy

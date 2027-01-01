@@ -18,6 +18,7 @@ import (
 // is unavailable, exhausted or cannot serve the request technically.
 func (s *Server) handleLadderChat(st *serverState, w http.ResponseWriter, r *http.Request, req map[string]any, rawBody []byte, logger *slog.Logger, start time.Time, requestID, ladderName string, ladder *config.Alias, depth int) {
 	stream, _ := req["stream"].(bool)
+	filter := parseRouteHeaders(r)
 	sessionKey, source := s.stickySessionKey(ladder, r, req)
 	s.stats.recordStickySource(source)
 	if source != "disabled" && source != "none" {
@@ -57,7 +58,7 @@ func (s *Server) handleLadderChat(st *serverState, w http.ResponseWriter, r *htt
 			w.Header().Set("X-Librewrap-Escalation-Reason", reason)
 		}
 		w.Header().Set("X-Librewrap-Tier", tierLabel(ta))
-		cands, cs, allCooling := s.selectCandidates(st, ladderName, ta, sessionKey, req)
+		cands, cs, allCooling := s.selectCandidatesFiltered(st, ladderName, ta, sessionKey, req, filter)
 		if allCooling || len(cands) == 0 {
 			reason = "pool_exhausted"
 			if allCooling {
@@ -67,7 +68,7 @@ func (s *Server) handleLadderChat(st *serverState, w http.ResponseWriter, r *htt
 					setNextResetHeader(w, cs.retryAfterSec)
 				}
 			}
-			if i == len(tiers)-1 || !escalationAllowed(ladder, reason) {
+			if filter.fallbackNone || i == len(tiers)-1 || !escalationAllowed(ladder, reason) {
 				break
 			}
 			escalated = true
@@ -81,7 +82,7 @@ func (s *Server) handleLadderChat(st *serverState, w http.ResponseWriter, r *htt
 				reason = "capability_gap"
 			}
 			lastCapErr = capErr
-			if i == len(tiers)-1 || !escalationAllowed(ladder, reason) {
+			if filter.fallbackNone || i == len(tiers)-1 || !escalationAllowed(ladder, reason) {
 				break
 			}
 			escalated = true
@@ -147,7 +148,7 @@ func (s *Server) handleLadderChat(st *serverState, w http.ResponseWriter, r *htt
 		} else if res.status >= 500 || res.status == 0 {
 			lastFailure.status = res.status
 		}
-		if i == len(tiers)-1 || !escalationAllowed(ladder, reason) {
+		if filter.fallbackNone || i == len(tiers)-1 || !escalationAllowed(ladder, reason) {
 			lastFailure.err = errors.New("all ladder tiers exhausted")
 			break
 		}

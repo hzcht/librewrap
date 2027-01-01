@@ -46,6 +46,7 @@ commit secret values; tests must use dummy `t.Setenv` values.
 | `internal/budget` | JSON ledger v3 (int64 1/10000 units) Guard: legacy `Reserve` → `Commit` plus named budgets and durable `pending` reservations (`named.go`) with `MarkFirstByte`, startup reconciliation, `NamedStatuses`; fsync + atomic replace; live `UpdateLimits`/`SetDayBoundary`/`SetBudgets`. |
 | `internal/proxy/server.go` | `Server`, `serverState` atomic snapshot, `Reload`, `Handler` routes/auth, sticky key store, key pool, model listing. |
 | `internal/proxy/handler.go` | `handleChat`, preflight errors, budget reserve (named-budget durable / legacy), token resolution, request logs. |
+| `internal/proxy/route_headers.go` | Per-request `X-Librewrap-Only/Exclude-Providers` filtering and `X-Librewrap-Fallback: none` metadata; never persisted. |
 | `internal/proxy/ladder.go` | `handleLadderChat`: ordered tiers, `escalate_on`, min-reserve check, per-tier budget reserve, escalation headers, sticky re-stick. |
 | `internal/proxy/upstream.go` | Attempt queue, failover deadline, key rotation, streaming relay, per-model stream idle timeout, `param_dialect`, `supports_stream_options`, first-byte budget marking. |
 | `internal/proxy/health.go` | Candidate/provider cooldowns, reasons, `Retry-After`/quota reset parsing hooks, `/stats` cooldown views. |

@@ -60,6 +60,11 @@ sequenceDiagram
 | Контролёр бюджета: именованные бюджеты, ledger reserve → commit, жёсткие капы | Оркестратор: без DAG, декомпозиции и переписывания промптов |
 | Одна локальная точка входа для всех алиасов и клиентов | Облачный прокси; ключи и промпты остаются на вашей машине |
 
+Граница доверия: **только официальные API-ключи** — без маршрутизации
+подписок/OAuth, общих ключей и relay-бэкендов. Три вещи, которых нет у
+free-only роутеров: durable ledger бюджета, явная платная лестница и
+OpenCode-native настройка.
+
 ## Сравнение
 
 | Проект | Формат | Failover free-тиров | Платный бюджет-лестница | Настройка OpenCode | Примечания |
@@ -303,7 +308,7 @@ Tool calling и лимиты контекста зависят от скачан
 | `GET /healthz` | `{"status":"ok","service":"librewrap","version":"0.9.3",...}` |
 | `GET /v1/models` | Алиасы с `context_length` и `max_output_tokens` |
 | `POST /v1/chat/completions` | Прозрачная передача JSON; поддерживается SSE |
-| `GET /stats` | Счётчики, cooldown, именованные бюджеты, лимиты и rate-hints провайдеров, причины обрывов потока, кэшированные токены, sticky-источники, статус reload, последние 50 запросов |
+| `GET /stats` | Счётчики, cooldown, именованные бюджеты, лимиты и rate-hints провайдеров, суточное использование по ключам (`key_usage`), причины обрывов потока, кэшированные токены, sticky-источники, статус reload, последние 50 запросов |
 | `GET /metrics` | Метрики Prometheus: счётчики, cooldown, пулы ключей, бюджеты, квоты провайдеров, причины обрывов, client-cancel ratio и top-1 концентрация; доступ как у `/stats` (loopback или bearer) |
 | `POST /admin/reload` / `POST /admin/shutdown` | Горячая перезагрузка или корректная остановка; loopback или bearer |
 
@@ -313,10 +318,16 @@ Tool calling и лимиты контекста зависят от скачан
 
 Ошибки возвращаются в формате ошибок OpenAI API
 (`{"error": {"message": "...", "type": "...", "code": "..."}}`): 400
-`invalid_json`/`invalid_body`/`context_length_exceeded`/`no_tools_capable_model`,
-401 `invalid_api_key`, 402 `budget_exhausted`/`payment_required`, 403
-`forbidden`, 404 `model_not_found`, 429 `free_pool_exhausted`,
-502 `upstream_unavailable`. Заголовки ответа: `X-Request-ID`,
+`invalid_json`/`invalid_body`/`context_length_exceeded`/`no_tools_capable_model`/
+`provider_filtered_out`, 401 `invalid_api_key`, 402
+`budget_exhausted`/`payment_required`, 403 `forbidden`, 404 `model_not_found`,
+429 `free_pool_exhausted`, 502 `upstream_unavailable`.
+
+Per-request заголовки маршрутизации не сохраняются: `X-Librewrap-Only-Providers` и
+`X-Librewrap-Exclude-Providers` принимают имена провайдеров через запятую, а
+`X-Librewrap-Fallback: none` отключает failover пула и эскалацию лестницы на один
+запрос (ровно один кандидат/тир, честный отказ). Исключение запиненного
+провайдера перепинывает сессию при следующем успехе. Заголовки ответа: `X-Request-ID`,
 `X-Librewrap-Provider`, `X-Librewrap-Model`, `X-Librewrap-Attempts`,
 `X-Librewrap-Cost`, `X-Librewrap-TTFT-Ms`, `X-Librewrap-Tier`,
 `X-Librewrap-Escalated`/`X-Librewrap-Escalation-Reason`,
@@ -349,6 +360,8 @@ Tool calling и лимиты контекста зависят от скачан
 - [`docs/ARCH.md`](docs/ARCH.md) — границы ответственности, поток запроса, инварианты, таблица отказов
 - [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) — структура проекта, тесты, проверки перед релизом, расширение
 - [`docs/FREE_MODELS.md`](docs/FREE_MODELS.md) — проверенные провайдеры, лимиты, цены
+- [`docs/providers.json`](docs/providers.json) — машиночитаемый фид провайдеров с датами и источниками
+- [`docs/TASKS.yaml`](docs/TASKS.yaml) — план работ с машинно-проверяемыми командами
 - [`docs/FIELD_REPORT_2026-12.md`](docs/FIELD_REPORT_2026-12.md) — реальный трафик, стоимость и задержки
 - [`CHANGELOG.md`](CHANGELOG.md) — история версий
 - [`config.example.yaml`](config.example.yaml) — полная схема конфигурации

@@ -266,7 +266,7 @@ aliases:
 	// p1 has no sample; p2 is fastest, p3 slower.
 	srv.stats.recordProviderTTFT("p3", 500)
 	srv.stats.recordProviderTTFT("p2", 100)
-	cands, _, allCooling := srv.selectCandidates(st, "a/lat", alias, "", nil)
+	cands, _, allCooling := srv.selectCandidatesFiltered(st, "a/lat", alias, "", nil, routeFilter{})
 	if allCooling || len(cands) != 3 {
 		t.Fatalf("candidates = %+v allCooling=%v", cands, allCooling)
 	}

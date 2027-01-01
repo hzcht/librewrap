@@ -1,0 +1,262 @@
+{
+  "schema": "librewrap.providers.v1",
+  "updated_at": "2027-01-02",
+  "verified_at": "2026-12-28",
+  "license": "MIT",
+  "sources": [
+    {
+      "title": "librewrap FREE_MODELS snapshot",
+      "url": "https://github.com/hzcht/librewrap/blob/main/docs/FREE_MODELS.md"
+    },
+    {
+      "title": "librewrap example config",
+      "url": "https://github.com/hzcht/librewrap/blob/main/config.example.yaml"
+    },
+    {
+      "title": "librewrap field report (Dec 2026)",
+      "url": "https://github.com/hzcht/librewrap/blob/main/docs/FIELD_REPORT_2026-12.md"
+    }
+  ],
+  "notes": "Manual verification snapshot; quotas, model ids and prices change. Re-check with librewrap probe --tools --stream and librewrap doctor before relying on a provider. Only public metadata, no API keys.",
+  "providers": [
+    {
+      "id": "tokenharbor",
+      "base_url": "https://tokenharbor.ai/v1",
+      "region": "global",
+      "tier": "free",
+      "routed": true,
+      "models": [
+        "deepseek-v4-flash:free",
+        "deepseek-v4.1-flash:free",
+        "mimo-v2.6-flash:free",
+        "mimo-v2.5:free"
+      ],
+      "notes": "7-day rolling free allowance; observed 429 free_tier_limit_reached",
+      "verified_at": "2026-12-28",
+      "source": "https://github.com/hzcht/librewrap/blob/main/docs/FREE_MODELS.md"
+    },
+    {
+      "id": "openrouter",
+      "base_url": "https://openrouter.ai/api/v1",
+      "region": "global",
+      "tier": "free",
+      "routed": true,
+      "models": [
+        "nvidia/nemotron-3.5-lightning:free",
+        "nvidia/nemotron-3.5-super-vl:free",
+        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+        "recursive/flint-v1.1:free"
+      ],
+      "notes": "50 requests/day free tier (UTC midnight reset); observed 429 free-models-per-day; meta openrouter/free only in librewrap/free-router",
+      "verified_at": "2026-12-28",
+      "source": "https://github.com/hzcht/librewrap/blob/main/docs/FREE_MODELS.md"
+    },
+    {
+      "id": "anyapi",
+      "base_url": "https://api.anyapi.ai/v1",
+      "region": "global",
+      "tier": "free",
+      "routed": true,
+      "models": [
+        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+        "nvidia/nemotron-3.5-lightning:free"
+      ],
+      "notes": "Tools/stream ok; shared free-tier cap; usage.cost=0 reported",
+      "verified_at": "2026-12-28",
+      "source": "https://github.com/hzcht/librewrap/blob/main/docs/FREE_MODELS.md"
+    },
+    {
+      "id": "heli",
+      "base_url": "https://getheli.ru/v1",
+      "region": "ru-cis",
+      "tier": "free",
+      "routed": true,
+      "models": [
+        "nvidia/nemotron-3.5-super-vl:free",
+        "nvidia/nemotron-3.5-lightning:free",
+        "recursive/flint-v1.1:free",
+        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
+      ],
+      "notes": "Free limits 10 RPM / 100 RPD",
+      "verified_at": "2026-12-28",
+      "source": "https://github.com/hzcht/librewrap/blob/main/docs/FREE_MODELS.md"
+    },
+    {
+      "id": "neuralgate",
+      "base_url": "https://api.neuralgate.ru/v1",
+      "region": "ru-cis",
+      "tier": "free",
+      "routed": true,
+      "models": [
+        "nvidia/nemotron-3.5-super-vl:free",
+        "nvidia/nemotron-3.5-lightning:free"
+      ],
+      "notes": "5 RPD without balance (50 with balance); meta neuralgate/free only in librewrap/free-router",
+      "verified_at": "2026-12-28",
+      "source": "https://github.com/hzcht/librewrap/blob/main/docs/FREE_MODELS.md"
+    },
+    {
+      "id": "kilo",
+      "base_url": "https://api.kilo.ai/api/gateway",
+      "region": "global",
+      "tier": "free",
+      "routed": true,
+      "models": [
+        "nvidia/nemotron-3.5-lightning:free",
+        "nvidia/nemotron-3.5-super-vl:free",
+        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+        "recursive/flint-v1.1:free",
+        "upstage/solar-mini-4-5-free",
+        "stealth/glyph-cluster",
+        "liquid/lfm-3-1.7b:free"
+      ],
+      "notes": "Chat ok with usage.cost=0; gateway base URL has no /v1; meta openrouter/free and kilo-auto/free only in librewrap/free-router",
+      "verified_at": "2026-12-28",
+      "source": "https://github.com/hzcht/librewrap/blob/main/docs/FREE_MODELS.md"
+    },
+    {
+      "id": "iri",
+      "base_url": "https://api-ru.agi-iri.ru/v1",
+      "region": "ru-cis",
+      "tier": "free",
+      "routed": true,
+      "models": [
+        "verstak/free"
+      ],
+      "notes": "~5 free requests/day; 262K context; tools verified",
+      "verified_at": "2026-12-28",
+      "source": "https://github.com/hzcht/librewrap/blob/main/docs/FREE_MODELS.md"
+    },
+    {
+      "id": "aethercomputee",
+      "base_url": "https://api.aethercomputee.com/v1",
+      "region": "global",
+      "tier": "free",
+      "routed": true,
+      "models": [
+        "solar-pro-4"
+      ],
+      "notes": "128K context; free tier includes a data-training warning; other free models require a dashboard claim",
+      "verified_at": "2026-12-28",
+      "source": "https://github.com/hzcht/librewrap/blob/main/docs/FREE_MODELS.md"
+    },
+    {
+      "id": "requesty",
+      "base_url": "https://router.requesty.ai/v1",
+      "region": "global",
+      "tier": "free",
+      "routed": true,
+      "models": [
+        "nvidia/nemotron-3.5-lightning-30b-a3b",
+        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+        "google/gemma-4-31b-it"
+      ],
+      "notes": "20 RPM / 200 RPD",
+      "verified_at": "2026-12-28",
+      "source": "https://github.com/hzcht/librewrap/blob/main/docs/FREE_MODELS.md"
+    },
+    {
+      "id": "googleai",
+      "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+      "region": "global",
+      "tier": "free",
+      "routed": true,
+      "models": [
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+        "gemini-3.6-flash",
+        "gemini-3.5-flash",
+        "gemini-4-hydrogen",
+        "gemini-flash-lite-latest"
+      ],
+      "notes": "Free tier has per-project quotas and may use free prompts for product improvement",
+      "verified_at": "2026-12-28",
+      "source": "https://github.com/hzcht/librewrap/blob/main/docs/FREE_MODELS.md"
+    },
+    {
+      "id": "pollinations",
+      "base_url": "https://text.pollinations.ai/openai",
+      "region": "global",
+      "tier": "free",
+      "routed": true,
+      "models": [
+        "openai-fast"
+      ],
+      "notes": "TLS has been slow/intermittent; only in librewrap/free-fast (priority 4)",
+      "verified_at": "2026-12-28",
+      "source": "https://github.com/hzcht/librewrap/blob/main/docs/FREE_MODELS.md"
+    },
+    {
+      "id": "groq",
+      "base_url": "https://api.groq.com/openai/v1",
+      "region": "global",
+      "tier": "free",
+      "routed": true,
+      "models": [
+        "qwen/qwen3.8-27b",
+        "openai/gpt-oss-20b",
+        "openai/gpt-oss-120b"
+      ],
+      "notes": "Free developer tier is rate-limited; /models lists paid rates",
+      "verified_at": "2026-12-28",
+      "source": "https://github.com/hzcht/librewrap/blob/main/docs/FREE_MODELS.md"
+    },
+    {
+      "id": "orcarouter",
+      "base_url": "https://api.orcarouter.ai/v1",
+      "region": "global",
+      "tier": "free",
+      "routed": true,
+      "models": [
+        "deepseek/deepseek-v4.1-flash-1214-free",
+        "z-ai/glm-5.3-flash-free"
+      ],
+      "notes": "Chat/tools verified; meta orcarouter/free returned 402 free_quota_exhausted and is not wired",
+      "verified_at": "2026-12-28",
+      "source": "https://github.com/hzcht/librewrap/blob/main/docs/FREE_MODELS.md"
+    },
+    {
+      "id": "tokenrouter",
+      "base_url": "https://api.tokenrouter.com/v1",
+      "region": "global",
+      "tier": "free",
+      "routed": true,
+      "models": [
+        "deepseek/deepseek-v4.1-flash-1214-free"
+      ],
+      "notes": "Low rate limit (observed 429 under burst); conservative guard 5/min",
+      "verified_at": "2026-12-28",
+      "source": "https://github.com/hzcht/librewrap/blob/main/docs/FREE_MODELS.md"
+    },
+    {
+      "id": "bynara",
+      "base_url": "https://router.bynara.id/v1",
+      "region": "global",
+      "tier": "free",
+      "routed": true,
+      "models": [
+        "glm-5.3-flash-free",
+        "mistral-medium-free"
+      ],
+      "notes": "Chat/tools verified; /models exposes IDR PAYG metadata; verify the account stays on free tier",
+      "verified_at": "2026-12-28",
+      "source": "https://github.com/hzcht/librewrap/blob/main/docs/FREE_MODELS.md"
+    },
+    {
+      "id": "zveno",
+      "base_url": "https://api.zveno.ai/v1",
+      "region": "global",
+      "tier": "free",
+      "routed": true,
+      "models": [
+        "nvidia/nemotron-3.5-super-vl:free",
+        "nvidia/nemotron-3.5-lightning:free",
+        "recursive/flint-v1.1:free",
+        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
+      ],
+      "notes": "429 under probe bursts; conservative guard 6/min",
+      "verified_at": "2026-12-28",
+      "source": "https://github.com/hzcht/librewrap/blob/main/docs/FREE_MODELS.md"
+    }
+  ]
+}

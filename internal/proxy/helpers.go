@@ -282,17 +282,30 @@ func poolCandidates(alias *config.Alias) []candidate {
 	return cands
 }
 
-func (s *Server) selectCandidates(st *serverState, aliasName string, alias *config.Alias, sessionKey string, req map[string]any) ([]candidate, cooldownStatus, bool) {
-	return s.selectCandidatesMode(st, aliasName, alias, sessionKey, req, true)
+func (s *Server) selectCandidatesFiltered(st *serverState, aliasName string, alias *config.Alias, sessionKey string, req map[string]any, filter routeFilter) ([]candidate, cooldownStatus, bool) {
+	return s.selectCandidatesModeFiltered(st, aliasName, alias, sessionKey, req, true, filter)
 }
 
 func (s *Server) selectCandidatesMode(st *serverState, aliasName string, alias *config.Alias, sessionKey string, req map[string]any, advanceRR bool) ([]candidate, cooldownStatus, bool) {
+	return s.selectCandidatesModeFiltered(st, aliasName, alias, sessionKey, req, advanceRR, routeFilter{})
+}
+
+func (s *Server) selectCandidatesModeFiltered(st *serverState, aliasName string, alias *config.Alias, sessionKey string, req map[string]any, advanceRR bool, filter routeFilter) ([]candidate, cooldownStatus, bool) {
 	if alias.Type == "direct" {
+		if !filter.allows(alias.Provider) {
+			return nil, cooldownStatus{}, false
+		}
 		return []candidate{{provider: alias.Provider, model: alias.Model}}, cooldownStatus{}, false
 	}
-	cands := poolCandidates(alias)
+	cands := filterCandidatesByProvider(poolCandidates(alias), filter)
+	if len(cands) == 0 {
+		return nil, cooldownStatus{}, false
+	}
 	pinned := s.pinnedRefFor(aliasName, sessionKey, req)
 	pinnedFound := movePinnedToFront(cands, pinned)
+	if !pinnedFound {
+		pinned = ""
+	}
 	if !pinnedFound && alias.Strategy == "round_robin" {
 		start := 0
 		if advanceRR {
@@ -331,6 +344,9 @@ func (s *Server) selectCandidatesMode(st *serverState, aliasName string, alias *
 		}
 	}
 	cands = limitAttempts(cands, alias.FallbackPolicy)
+	if filter.fallbackNone && len(cands) > 1 {
+		cands = cands[:1]
+	}
 	return s.deprioritizeRecent429(cands, pinned != ""), cooldownStatus{}, false
 }
 

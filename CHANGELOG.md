@@ -7,6 +7,17 @@ versions track `buildVersion` in `cmd/librewrap/main.go`.
 
 ### Added
 
+- Per-request routing headers: `X-Librewrap-Only-Providers`,
+  `X-Librewrap-Exclude-Providers` and `X-Librewrap-Fallback: none` (one
+  candidate/tier, no pool failover or ladder escalation; excluding a pinned
+  provider re-pins on success).
+- Per-key daily usage in `/stats.key_usage`: attempts, requests, errors, tokens
+  and cost keyed by provider key index (key values/hashes are never exposed).
+- Release workflow now attests build provenance for zip archives and
+  `checksums.txt` (`actions/attest-build-provenance`, `id-token`/`attestations`
+  permissions); SECURITY.md documents `gh attestation verify`.
+- Dated, sourced machine-readable free-provider feed at `docs/providers.json`
+  and roadmap/task plan with verification commands at `docs/TASKS.yaml`.
 - Named budgets now support `on_cap: block | downgrade | warn`:
   `downgrade` with `downgrade_to` re-dispatches a cap-exhausted request to a
   cheaper, non-`explicit_only` alias (validated for target existence, downward

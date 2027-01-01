@@ -1,0 +1,168 @@
+schema: 1
+updated: "2027-01-02"
+north_star: "Local-first transport-only OpenAI proxy: durable money control, honest failures, OpenCode-native setup."
+trust_boundary:
+  - "Official API keys only; no subscription/OAuth routing, shared keys or relay backends."
+  - "Install only from github.com/hzcht/librewrap; verify checksums and build-provenance attestations."
+  - "Privacy enforced by schema tests, not by promise."
+differentiation:
+  - "Durable budget ledger (integer units, crash reconciliation)."
+  - "Explicit paid ladder with fail-closed caps and on_cap policies."
+  - "OpenCode-native setup plus RU/CIS free-provider field knowledge."
+watch_list:
+  - {project: "openlapwing", cadence: weekly, note: "fast Go entry plus awesome-freellm-apis flywheel"}
+  - {project: "nejib1/Free-LLM", cadence: monthly, note: "list + router + JSON feed packaging"}
+  - {project: "kaiser-data/free-llm-proxy-router", cadence: monthly, note: "auto-catalog and benchmark culture"}
+  - {project: "shihabshahrier/freelm", cadence: monthly, note: "same Kilo/Requesty providers, keyless angle"}
+  - {project: "aralde/operatorlm", cadence: quarterly, note: "keyring UX; slow cadence"}
+  - {project: "llm0ai/llm0", cadence: quarterly, note: "sleeping since Aug 2026"}
+non_goals:
+  - "Subscription/keyless/relay backends, multi-protocol translation, desktop tray, 500+ provider race."
+tasks:
+  - id: ledger-v3-int64
+    version: v0.10
+    area: money
+    status: done
+    effort: S
+    summary: "Ledger v3 stores int64 1/10000 currency units; v2 float ledgers migrate on load."
+    verify: "go test ./internal/budget -run 'TestLedgerV2Migrates|TestIntegerUnits'"
+  - id: on-cap-policy
+    version: v0.10
+    area: money
+    status: done
+    effort: S
+    summary: "Named budgets support on_cap block|downgrade|warn with validated downgrade_to."
+    verify: "go test ./internal/config ./internal/proxy -run 'TestNamedBudgetOnCap|TestBudgetOnCap|TestLadderTierBudgetOnCap'"
+  - id: message-framing-estimate
+    version: v0.10
+    area: money
+    status: done
+    effort: S
+    summary: "Preflight input estimate uses sum(len(role)+len(content)+4)/4 with raw-body fallback."
+    verify: "go test ./internal/proxy -run TestEstimateInputTokensForMessageFraming"
+  - id: cost-strategy
+    version: v0.10
+    area: routing
+    status: done
+    effort: S
+    summary: "strategy cost sorts by catalog input/output price with headroom/load tie-breaks."
+    verify: "go test ./internal/proxy -run TestCostStrategy"
+  - id: cooldown-classes-jitter
+    version: v0.10
+    area: routing
+    status: done
+    effort: S
+    summary: "Per-class cooldowns 429/5xx/network with downward jitter; Retry-After stays exact."
+    verify: "go test ./internal/proxy -run TestCandidateHealthClassCooldownsAndJitter"
+  - id: schema-privacy-tests
+    version: v0.10
+    area: trust
+    status: done
+    effort: S
+    summary: "Reflection allowlists reject body-capable fields in ledger, state and recent requests."
+    verify: "go test ./internal/budget ./internal/proxy -run 'TestLedgerSchema|TestPersistedState'"
+  - id: bench-harness
+    version: v0.10
+    area: proof
+    status: done
+    effort: M
+    summary: "Fake-upstream VU/RPS/p50/p99/memory matrix and proxy-overhead benchmarks."
+    verify: "go test ./bench -run '^$' -bench Benchmark -benchmem"
+  - id: route-headers
+    version: v0.10
+    area: routing
+    status: done
+    effort: S
+    summary: "Per-request Only-Providers/Exclude-Providers headers, re-pin on exclusion, Fallback none."
+    verify: "go test ./internal/proxy -run 'TestPerRequest|TestExcludingPinned'"
+  - id: per-key-usage
+    version: v0.10
+    area: observability
+    status: done
+    effort: S
+    summary: "Daily per-key attempts/requests/tokens/cost in /stats.key_usage; indices only."
+    verify: "go test ./internal/proxy -run TestPerKeyUsage"
+  - id: release-attestations
+    version: v0.10
+    area: supply-chain
+    status: done
+    effort: S
+    summary: "Release workflow attests zip archives and checksums via attest-build-provenance."
+    verify: "grep -q attest-build-provenance .github/workflows/release.yml"
+  - id: providers-feed
+    version: v0.10
+    area: distribution
+    status: done
+    effort: S
+    summary: "Dated/sourced machine-readable free-provider feed at docs/providers.json."
+    verify: "go test . -run TestProvidersFeedIsDatedSourcedAndValid"
+  - id: os-keyring
+    version: v0.11
+    area: security
+    status: planned
+    effort: M
+    summary: "api_key keyring:<ref> for Windows Credential Manager/macOS Keychain/Linux Secret Service, .env fallback."
+    verify: "go test ./internal/keyring ./cmd/librewrap -run Keyring"
+  - id: rendezvous-sticky
+    version: v0.11
+    area: routing
+    status: planned
+    effort: M
+    summary: "Stateless hash(session)->rendezvous order over live candidates; no durable sticky pins."
+    verify: "go test ./internal/proxy -run Rendezvous"
+  - id: p2c-headroom
+    version: v0.11
+    area: routing
+    status: planned
+    effort: M
+    summary: "p2c and headroom selection strategies on top of current balanced/latency/cost."
+    verify: "go test ./internal/proxy -run 'TestP2C|TestHeadroom'"
+  - id: reasoning-ttft-reset
+    version: v0.11
+    area: routing
+    status: planned
+    effort: S
+    summary: "First meaningful-token timeout restarted by reasoning deltas."
+    verify: "go test ./internal/proxy -run Reasoning"
+  - id: periodic-reconcile
+    version: v0.11
+    area: money
+    status: planned
+    effort: S
+    summary: "Periodic in-memory vs ledger/events drift check, not only startup reconciliation."
+    verify: "go test ./internal/budget -run Reconcile"
+  - id: models-dev-enrich
+    version: v0.11
+    area: distribution
+    status: planned
+    effort: M
+    summary: "Offline catalog enrich from models.dev schema (context/capabilities/pricing)."
+    verify: "go test ./internal/config -run ModelsDev"
+  - id: client-examples
+    version: v0.11
+    area: distribution
+    status: planned
+    effort: S
+    summary: "examples/ for OpenCode, Claude Code, Cursor, Aider, milk and Docker+Ollama."
+    verify: "test -d examples && go test ./..."
+  - id: list-submissions
+    version: v0.12
+    area: distribution
+    status: planned
+    effort: S
+    summary: "Submit dated provider feed and librewrap to 6-8 free-LLM lists (mvalentsev first)."
+    verify: "manual: track PR links in docs/launch/LIST_SUBMISSIONS.md"
+  - id: observability-pack
+    version: v0.12
+    area: observability
+    status: planned
+    effort: M
+    summary: "Grafana dashboards, reset-aware routing, eval-replay harness."
+    verify: "go test ./internal/proxy -run 'ResetAware|EvalReplay'"
+  - id: launch-polish
+    version: v0.13
+    area: launch
+    status: planned
+    effort: M
+    summary: "Half-year field report, RU docs polish, awesome-go application string and fast reviewer response."
+    verify: "test -f docs/FIELD_REPORT_2027-06.md && test -f docs/LAUNCH.md"
