@@ -236,7 +236,11 @@ func TestStreamUsageFallbackFromDeltasAndHeaders(t *testing.T) {
 	assertHeader(t, resp, "X-Librewrap-Provider", "paid")
 	assertHeader(t, resp, "X-Librewrap-Model", "ds")
 	assertHeader(t, resp, "X-Librewrap-Attempts", "1")
-	input := estimateInputTokens([]byte(body))
+	var reqBody map[string]any
+	if err := json.Unmarshal([]byte(body), &reqBody); err != nil {
+		t.Fatal(err)
+	}
+	input := estimateInputTokensFor(reqBody, []byte(body))
 	wantReserved := costOf(srv.cfg.Providers["paid"].Models["ds"], input, 50)
 	gotReserved, err := strconv.ParseFloat(resp.Header.Get("X-Librewrap-Cost"), 64)
 	if err != nil || math.Abs(gotReserved-wantReserved) > 1e-12 {

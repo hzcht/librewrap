@@ -245,7 +245,11 @@ model. The local alias is never added to a free pool automatically.
   spend and reservations. `budget_guard.warn_at` (default 0.8; 0 disables) adds
   `X-Librewrap-Budget-Warning`, `/metrics` warning gauges, `doctor` warnings and a
   `WARN` marker in `quotas` when spend+reserved reaches the threshold; requests are
-  never denied by the soft warning.
+  never denied by the soft warning. Named budgets also support `on_cap: block`
+  (default), `downgrade` with `downgrade_to: <alias>` (routes to a cheaper
+  non-`explicit_only` alias, headers `X-Librewrap-Downgraded-From/To`) or `warn`
+  (allows the request with `X-Warning`). Ledger schema v3 stores int64 1/10000
+  currency units and migrates v2 float ledgers on load.
 - **Paid tiers stay explicit.** Zero-cost pools reject paid models unless the
   alias binds a named budget; paid direct aliases require `budget_guard_enforced`
   or a named budget. `premium` is `explicit_only` and is never in a ladder.
@@ -253,14 +257,21 @@ model. The local alias is never added to a free pool automatically.
   byte: exhausted pool, capability gap or context gap moves to the next tier
   without wasting free quota (reasons limited by `escalate_on`); upstream 4xx
   client errors do not escalate; budget denial returns 402 `budget_exhausted` and
-  stops. Sticky pins move to the escalated tier for the TTL when
-  `restick_after_escalation: true`.
+  stops unless the budget's `on_cap` is `downgrade` or `warn`. Sticky pins move
+  to the escalated tier for the TTL when `restick_after_escalation: true`.
 - **Selection & quotas.** `balanced` orders within a priority tier by remaining
   quota fraction, then UTC-day provider/model attempts; `latency` orders by
-  observed average provider TTFT; proactive RPM/RPD limits; `Retry-After`/reset
-  markers; provider-wide quota/key cooldowns. Passive
-  `X-RateLimit-Remaining/Reset` headers from successful responses are exposed in
-  `/stats.provider_usage`.
+  observed average provider TTFT; `cost` orders by catalog input price (unknown
+  prices last; free pools tie-break on headroom/load). Per-class first-failure
+  cooldowns (429 15s, 5xx 60s, network/timeout 90s) double per failure, cap at
+  `max_cooldown_sec`, and apply downward jitter (`pool_health.jitter`, default
+  0.2). Proactive RPM/RPD limits skip over-limit candidates; `Retry-After`/reset
+  markers and provider-wide quota/key cooldowns are exposed in `/stats.provider_usage`.
+- **Token estimates and privacy.** Preflight input estimates use the LLM0
+  message-framing formula `sum(len(role) + len(content) + 4) / 4` with a raw-body
+  fallback. Persisted state, ledger and recent-request schemas are checked by
+  reflection tests to contain no body-capable fields: privacy enforced by schema
+  tests, not by promise.
 - **Failover.** Only before the first meaningful SSE `data:` chunk and before any
   client write, bounded by `failover_deadline_sec` (45 s). Optional alias or pool
   entry `max_ttft_sec` overrides the first-token wait and is independent of the
@@ -302,7 +313,8 @@ Errors use the OpenAI API error format
 `X-Librewrap-Provider`, `X-Librewrap-Model`, `X-Librewrap-Attempts`,
 `X-Librewrap-Cost`, `X-Librewrap-TTFT-Ms`, `X-Librewrap-Tier`,
 `X-Librewrap-Escalated`/`X-Librewrap-Escalation-Reason`,
-`X-Librewrap-Next-Reset`, `X-Librewrap-Budget-Remaining` (paid tiers) and
+`X-Librewrap-Next-Reset`, `X-Librewrap-Downgraded-From`/`X-Librewrap-Downgraded-To`,
+`X-Librewrap-Budget-Remaining` (paid tiers), `X-Warning` (on_cap warn) and
 `X-Librewrap-Budget-Warning` (at/above `warn_at`).
 
 ## Honest limitations

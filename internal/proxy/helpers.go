@@ -85,6 +85,48 @@ func estimateInputTokens(rawBody []byte) int {
 	return n
 }
 
+// estimateInputTokensFor follows the LLM0 message-framing formula
+// sum(len(role) + len(content) + 4) / 4 when messages are available, and falls
+// back to the raw-body estimate otherwise.
+func estimateInputTokensFor(req map[string]any, rawBody []byte) int {
+	msgs, ok := req["messages"].([]any)
+	if !ok || len(msgs) == 0 {
+		return estimateInputTokens(rawBody)
+	}
+	total := 0
+	for _, item := range msgs {
+		msg, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		role, _ := msg["role"].(string)
+		total += len(role) + messageContentLength(msg["content"]) + 4
+	}
+	if total <= 0 {
+		return estimateInputTokens(rawBody)
+	}
+	n := total / tokenCharsDivisor
+	if n < 1 {
+		return 1
+	}
+	return n
+}
+
+func messageContentLength(v any) int {
+	switch c := v.(type) {
+	case string:
+		return len(c)
+	case nil:
+		return 0
+	default:
+		b, err := json.Marshal(c)
+		if err != nil {
+			return 0
+		}
+		return len(b)
+	}
+}
+
 func estimateOutputTokens(relayedBytes int) int {
 	n := relayedBytes/tokenCharsDivisor + outputEstimateOverhead
 	if n < 1 {
@@ -274,14 +316,17 @@ func (s *Server) selectCandidatesMode(st *serverState, aliasName string, alias *
 		return nil, quotaCooling, true
 	}
 	cands = quotaCands
-	if (alias.Strategy == "balanced" || alias.Strategy == "latency") && len(cands) > 1 {
+	if (alias.Strategy == "balanced" || alias.Strategy == "latency" || alias.Strategy == "cost") && len(cands) > 1 {
 		keepFirst := 0
 		if pinnedFound && pinned != "" && (cands[0].provider+"\x00"+cands[0].model) == pinned {
 			keepFirst = 1
 		}
-		if alias.Strategy == "balanced" {
+		switch alias.Strategy {
+		case "balanced":
 			s.sortBalanced(cands[keepFirst:], alias, st.cfg)
-		} else {
+		case "cost":
+			s.sortCost(cands[keepFirst:], alias, st.cfg)
+		default:
 			s.sortLatency(cands[keepFirst:])
 		}
 	}

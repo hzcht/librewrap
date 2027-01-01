@@ -48,8 +48,14 @@ proxy:
 # before any upstream call. Reasons and cooling_until are exposed in /stats.
 pool_health:
   enabled: true
-  base_cooldown_sec: 30       # first failure; doubles per consecutive failure
+  base_cooldown_sec: 30       # fallback first failure; doubles per consecutive failure
   max_cooldown_sec: 300       # cap, also caps Retry-After-derived cooldown
+  # Per-class first-failure cooldowns (each doubles per consecutive failure).
+  rate_limit_cooldown_sec: 15
+  server_error_cooldown_sec: 60
+  network_cooldown_sec: 90
+  # Downward cooldown jitter fraction 0..1 (0 disables; 1 = full jitter [0,delay]).
+  jitter: 0.2
   # Eject a zero-cost pool candidate when upstream reports usage.cost > 0.
   eject_on_paid_usage: true
 
@@ -78,9 +84,17 @@ budget_guard:
       monthly_limit: 2000.0
       hard_stop: true
       day_boundary: "local"     # every provider currency must match (no FX conversion)
+      # Cap overflow mode: block (default, 402 budget_exhausted) | downgrade | warn.
+      # downgrade requires hard_stop: true and downgrade_to: <alias>; the target
+      # must exist, must not be explicit_only and must not be more expensive.
+      # warn allows the request past the cap with X-Warning/X-Librewrap-Budget-Warning.
+      # on_cap: downgrade
+      # downgrade_to: "librewrap/cheap"
   limits:
     daily: 150.00     # 0 = unlimited
     monthly: 2000.00  # 0 = unlimited
+  # JSON ledger schema v3 stores money as int64 1/10000 currency units; v2 float
+  # ledgers are converted and rewritten atomically on first load.
   storage_path: "./data/usage.json"
   # Conservative output-token assumption when the request has no max_tokens.
   # Keep it at or above the largest paid model max_output_tokens.
@@ -264,10 +278,12 @@ aliases:
   # parked until reset and skipped for the rest of the request.
   librewrap/free:
     type: "pool"
-    # round_robin | priority | balanced | latency. balanced spreads new sessions
-    # across least-used providers/models within each priority tier (sticky pins stay
-    # first); balances use UTC-day attempt counters. latency orders by observed
-    # average provider TTFT (unknown providers stay after measured ones).
+    # round_robin | priority | balanced | latency | cost. balanced spreads new
+    # sessions across least-used providers/models within each priority tier (sticky
+    # pins stay first); balances use UTC-day attempt counters. latency orders by
+    # observed average provider TTFT (unknown providers stay after measured ones).
+    # cost orders by catalog input price (unknown prices last; free pools tie-break
+    # on headroom/load like balanced).
     strategy: "balanced"
     # Optional first-token wait override (seconds), independent of failover_deadline_sec;
     # also accepted per pool entry. Useful for slow reasoning models.

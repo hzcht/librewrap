@@ -47,7 +47,7 @@ cmd/librewrap  ──►  internal/proxy  ──►  internal/config
 | `internal/config` | Strict YAML, `${ENV}` expansion (with injectable lookup), defaults, validation (proxy routes, capabilities, `api_keys`, provider quotas, strategies, named budgets, ladders, `param_dialect`, reload-safe lookup), alias listing. |
 | `internal/netx` | Upstream HTTP transports with explicit proxy routing (`proxy.url`, per-provider `proxy_url`). |
 | `internal/budget` | Ledger v2 Reserve/Commit guard: legacy global caps plus named budgets (`budget_guard.budgets`), durable `pending` reservations with fsync + atomic rename and startup reconciliation; live `UpdateLimits`/`SetBudgets`/`SetDayBoundary`. |
-| `internal/proxy` | Routes, auth, raw JSON pass-through, candidate selection (`balanced`/`latency`/round-robin/priority), ladder escalation (`ladder.go`), named-budget reservation in `handler.go`, health/cooldowns, proactive provider guards, failover/deadline, quota classification, multi-key rotation, concurrency caps, SSE relay, usage extraction (including cached prompt tokens), response headers, `/stats` (including `named_budgets`, passive rate hints, cause-split stream breaks, reload status and top-1 concentration), `/admin/*`, persistent state snapshot (`state.go`), request logs. |
+| `internal/proxy` | Routes, auth, raw JSON pass-through, candidate selection (`balanced`/`latency`/`cost`/round-robin/priority), ladder escalation (`ladder.go`), named-budget reservation in `handler.go`, health/cooldowns with per-class defaults and jitter, proactive provider guards, failover/deadline, quota classification, multi-key rotation, concurrency caps, SSE relay, usage extraction (including cached prompt tokens), response headers, `/stats` (including `named_budgets`, passive rate hints, cause-split stream breaks, reload status and top-1 concentration), `/admin/*`, persistent state snapshot (`state.go`), schema-privacy tests, request logs. |
 | `internal/probe` | CLI probe of zero-cost models (`--tools`, `--stream`); skips paid models; JSON/table output. |
 | `internal/doctor` | Read-only diagnostics: config/env names, `GET /models` per provider, local `/healthz` + `/stats`, budget, cold-reserve warnings for unused pool candidates, opencode.jsonc baseURL/alias/limit checks, metadata warnings, stale-binary check. |
 | `internal/envfile` | `KEY=VALUE` parser: `Load` (existing env wins) and `ReadMap` (fresh map for reload/doctor). |
@@ -69,15 +69,17 @@ cmd/librewrap  ──►  internal/proxy  ──►  internal/config
    - Sticky pin moves to the front when present; otherwise `round_robin` rotates
      candidates, `priority` keeps config order, `balanced` later orders within
      each priority tier by highest remaining proactive quota fraction, then fewest
-     UTC-day provider attempts, fewest model attempts, stable config order, and
+     UTC-day provider attempts, fewest model attempts, stable config order;
      `latency` orders by lowest observed average provider TTFT (providers without
-     samples stay after measured ones in config order).
+     samples stay after measured ones in config order); `cost` orders by catalog
+     input price, then output price, unknown prices last, then balanced-style
+     headroom/load tie-breaks.
    - For pools with `pool_health` enabled, drop cooling candidates; if none remain
      return 429/502 with `Retry-After` from the earliest cooldown and skip upstream.
    - Drop providers over their proactive `max_requests_per_minute`/
      `max_requests_per_day` guard; if all are blocked return 429
      `free_pool_exhausted` with `Retry-After` (earliest reset) and `attempts=0`.
-   - Apply `balanced`/`latency` ordering (skipped for the pinned first entry), then
+   - Apply `balanced`/`latency`/`cost` ordering (skipped for the pinned first entry), then
      `fallback_policy.max_retries` (nil = all), then soft-deprioritize providers with
      a recent 429/401/403/5xx/transport issue for 30s without removing candidates.
    - `planChat` filters by technical capabilities (tools support when the request has
@@ -85,11 +87,16 @@ cmd/librewrap  ──►  internal/proxy  ──►  internal/config
      `no_tools_capable_model` / `context_length_exceeded` when no candidate fits
      (never trimming messages).
 6. Before any paid upstream call, reserve the upper-bound estimate: aliases bound
-   with `budget: <name>` write a durable `pending` entry to ledger v2 (fsync +
-   atomic rename) under the request ID; a write error denies the call
-   (fail-closed). Legacy `budget_guard_enforced: true` aliases without a named
-   budget use the in-memory global guard. Denial returns 402 before any upstream
-   call and before a named-budget ladder tier is attempted.
+   with `budget: <name>` write a durable `pending` entry to ledger v3 (fsync +
+   atomic rename, int64 1/10000 currency units; v2 float ledgers migrate on load)
+   under the request ID; a write error denies the call (fail-closed). Legacy
+   `budget_guard_enforced: true` aliases without a named budget use the in-memory
+   global guard. Denial returns 402 before any upstream call and before a
+   named-budget ladder tier is attempted. Named budgets may set `on_cap:
+   block|downgrade|warn`: `block` (default) denies; `downgrade` (with
+   `downgrade_to`) re-dispatches the request to a cheaper non-`explicit_only`
+   alias; `warn` allows the request internally with `X-Warning` and
+   `X-Librewrap-Budget-Warning` instead of denying it.
 7. Try candidates in a mutable pending queue bounded by `failover_deadline_sec`
    (pre-first-token phase only):
    - Before an attempt, the proactive provider quota guard atomically consumes a
@@ -135,7 +142,9 @@ cmd/librewrap  ──►  internal/proxy  ──►  internal/config
    - Before writing, set `X-Librewrap-Provider`, `X-Librewrap-Model`, `X-Librewrap-Attempts`,
      `X-Librewrap-Cost` (reserved estimate), `X-Librewrap-Tier` (budget name, `free`,
      `auto` or `direct`), `X-Librewrap-Escalated`/`X-Librewrap-Escalation-Reason`
-     on ladders, `X-Librewrap-Budget-Remaining` on limited named budgets,
+     on ladders, `X-Librewrap-Downgraded-From`/`X-Librewrap-Downgraded-To` on
+     `on_cap: downgrade`, `X-Librewrap-Budget-Remaining` on limited named budgets,
+     `X-Warning`/`X-Librewrap-Budget-Warning` at/over an `on_cap: warn` cap,
      `X-Librewrap-Next-Reset` when a cooldown reset delay is known, and
      `X-Librewrap-TTFT-Ms` once known. Successful responses cache passive
      `X-RateLimit-Remaining`/`X-RateLimit-Reset` headers for `/stats.provider_usage`.
@@ -276,6 +285,14 @@ included.
   to the upstream body. Capability filtering removes candidates, not content.
 - Pool cooldown only filters zero-cost pool candidates; direct aliases are never
   filtered. An expired cooldown is a half-open probe and only 2xx clears it.
+  First-failure cooldowns are per class (429 15s, 5xx 60s, network/timeout 90s),
+  double per consecutive failure, cap at `max_cooldown_sec`, and apply downward
+  jitter (`pool_health.jitter`, default 0.2; 0 disables; Retry-After is not jittered).
+- Preflight input estimates use the LLM0 message-framing formula
+  `sum(len(role) + len(content) + 4) / 4`, falling back to raw-body `bytes/4`.
+  Persisted ledger/state/recent-request schemas are checked with reflection tests
+  so no body-capable field (byte slice, interface, non-allowlisted string) can be
+  added silently.
 - Quota cooldowns are provider-wide across requests: every model/key of the provider
   is skipped until the reported reset (capped at 7 days); single-key 401/403 cools the
   provider as `key_invalid`. Both are exposed in `/stats.provider_cooldowns`.
@@ -283,6 +300,13 @@ included.
   in logs and the ledger. `X-Librewrap-Budget-Warning` is advisory (spend+reserved >=
   `warn_at`) and never changes admission; `/metrics` exposes `*_used_ratio` and
   `*_warning` gauges, `doctor` and `quotas` show the same threshold.
+- Named budgets may set `on_cap: block` (default), `downgrade` or `warn`.
+  `downgrade` requires `hard_stop: true` and `downgrade_to`, re-dispatches to the
+  target alias with `X-Librewrap-Downgraded-From/To`, and validation guarantees
+  the target exists, is not `explicit_only`, is not more expensive and does not
+  form a cycle. `warn` lets a cap-exceeding request proceed with `X-Warning` and
+  is still fail-closed on ledger write errors. Ledger v3 stores int64
+  1/10000-currency units and migrates v2 float ledgers on load.
 - `route --file` / `PreviewRoute` is read-only: it reuses candidate selection,
   capability filtering and budget math without upstream calls, ledger writes, RR
   advancement or sticky mutation; `estimate --all-tiers` prints all aliases/tiers.
@@ -324,7 +348,7 @@ included.
 | Stream idle after first chunk | Closed after `stream_idle_timeout_sec` without retry; counted as `stream_breaks` with `timeout` class. |
 | All pool candidates cooling | 429 `free_pool_exhausted` (or 502 if no 429 was seen) with `Retry-After` and `X-Librewrap-Next-Reset` when known; no upstream call. |
 | Capability mismatch (tools/context) | 400 before budget reserve and upstream; recorded in logs/recent requests. |
-| Budget reservation denied | 402 with configured `type` and `message`; named-budget aliases and ladders use error code `budget_exhausted`. Ledger write failure denies the same way (fail-closed). |
+| Budget reservation denied | 402 with configured `type` and `message`; named-budget aliases and ladders use error code `budget_exhausted`. Ledger write failure denies the same way (fail-closed). `on_cap: downgrade` re-dispatches to `downgrade_to` instead; `on_cap: warn` allows with `X-Warning`. |
 | Ladder tier unavailable / capability or context gap | Before the first client byte and when allowed by `escalate_on`, the next tier is tried; otherwise the tier failure or capability 400 is returned. |
 | Ladder budget denied | Stops escalation immediately with 402 `budget_exhausted`; no later tier is called. |
 | Ladder failure after first byte | Returned as-is; no escalation; the tier reservation is committed/released once. |
@@ -337,10 +361,13 @@ included.
   paths, quota cooldown and provider skip, balanced/proactive quotas, provider
   reordering/deprioritization, capability filtering, multi-key rotation and
   all-cooling, `max_in_flight`, failover deadline, legacy and named-budget
-  reserve/commit/reconcile, ladder escalation/budget denial/`escalate_on`/min-reserve
+  reserve/commit/reconcile, ledger v2→v3 integer migration and drift-free
+  summing, named-budget `on_cap` downgrade/warn, ladder escalation/budget denial/`escalate_on`/min-reserve
   and first-byte behavior, `param_dialect`/`supports_stream_options`/per-model idle
   timeout, passive rate hints, sticky/body session keys and compaction lineage,
-  round-robin/priority/balanced, stream timing/errors, usage fallback, unexpected
+  round-robin/priority/balanced/latency/cost, per-class cooldowns and jitter,
+  message-framing input estimates, persisted-schema privacy allowlists,
+  stream timing/errors, usage fallback, unexpected
   cost, bad tool JSON, TTFT/recent stats, reload/shutdown/auth, explicit proxy
   routing, persistent state round-trips (including key-index cooldown expiries),
   Prometheus `/metrics` output/access, config validation, env-file map/fresh reload,

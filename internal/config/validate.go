@@ -21,6 +21,7 @@ func (c *Config) Validate() error {
 	c.validateBasics(add)
 	c.validateProviders(add)
 	c.validateAliases(add)
+	c.validateBudgetPolicies(add)
 	if len(errs) > 0 {
 		return errors.New("invalid config:\n - " + strings.Join(errs, "\n - "))
 	}
@@ -82,12 +83,33 @@ func (c *Config) validateBasics(add func(string, ...any)) {
 		if b.DayBoundary != "" && b.DayBoundary != "local" && b.DayBoundary != "utc" {
 			add("budget_guard.budgets[%q]: day_boundary must be \"local\" or \"utc\" (got %q)", name, b.DayBoundary)
 		}
+		switch b.OnCapMode() {
+		case BudgetOnCapBlock, BudgetOnCapDowngrade, BudgetOnCapWarn:
+		default:
+			add("budget_guard.budgets[%q]: on_cap must be \"block\", \"downgrade\" or \"warn\" (got %q)", name, b.OnCap)
+		}
+		if b.OnCapMode() == BudgetOnCapDowngrade {
+			if strings.TrimSpace(b.DowngradeTo) == "" {
+				add("budget_guard.budgets[%q]: on_cap: downgrade requires downgrade_to", name)
+			}
+			if !b.HardStopEnabled() {
+				add("budget_guard.budgets[%q]: on_cap: downgrade requires hard_stop: true", name)
+			}
+		} else if b.DowngradeTo != "" {
+			add("budget_guard.budgets[%q]: downgrade_to is only valid with on_cap: downgrade", name)
+		}
 	}
 	if c.PoolHealth.BaseCooldownSec <= 0 {
 		add("pool_health.base_cooldown_sec must be positive")
 	}
 	if c.PoolHealth.MaxCooldownSec < c.PoolHealth.BaseCooldownSec {
 		add("pool_health.max_cooldown_sec must be >= base_cooldown_sec")
+	}
+	if c.PoolHealth.RateLimitCooldownSec < 0 || c.PoolHealth.ServerErrorCooldownSec < 0 || c.PoolHealth.NetworkCooldownSec < 0 {
+		add("pool_health class cooldowns must be non-negative")
+	}
+	if c.PoolHealth.Jitter != nil && (math.IsNaN(*c.PoolHealth.Jitter) || *c.PoolHealth.Jitter < 0 || *c.PoolHealth.Jitter > 1) {
+		add("pool_health.jitter must be between 0 and 1 (0 disables jitter)")
 	}
 	if err := checkProxyRoute(c.Proxy.URL); err != nil {
 		add("proxy.url: %v", err)
@@ -238,9 +260,9 @@ func (c *Config) validateAliases(add func(string, ...any)) {
 
 func (c *Config) validateAlias(name string, a *Alias, add func(string, ...any)) {
 	switch a.Strategy {
-	case "round_robin", "priority", "balanced", "latency":
+	case "round_robin", "priority", "balanced", "latency", "cost":
 	default:
-		add("alias %q: strategy must be \"round_robin\", \"priority\", \"balanced\" or \"latency\" (got %q)", name, a.Strategy)
+		add("alias %q: strategy must be \"round_robin\", \"priority\", \"balanced\", \"latency\" or \"cost\" (got %q)", name, a.Strategy)
 	}
 	if a.Budget != "" {
 		if _, ok := c.BudgetGuard.Budgets[a.Budget]; !ok {
@@ -369,8 +391,8 @@ func (c *Config) validateLadderAlias(name string, a *Alias, add func(string, ...
 			}
 		}
 		if i == len(a.Tiers)-1 && ta.Budget != "" {
-			if b := c.BudgetGuard.Budgets[ta.Budget]; b != nil && !b.HardStopEnabled() {
-				add("alias %q: last tier budget %q must have hard_stop: true", name, ta.Budget)
+			if b := c.BudgetGuard.Budgets[ta.Budget]; b != nil && !b.HardStopEnabled() && b.OnCapMode() != BudgetOnCapWarn {
+				add("alias %q: last tier budget %q must have hard_stop: true (or on_cap: warn)", name, ta.Budget)
 			}
 		}
 	}
@@ -380,6 +402,112 @@ func (c *Config) validateLadderAlias(name string, a *Alias, add func(string, ...
 			add("alias %q: escalate_on contains unsupported reason %q (allowed: pool_exhausted, candidates_exhausted, capability_gap, context_gap)", name, r)
 		}
 	}
+}
+
+// validateBudgetPolicies checks named-budget overflow targets: downgrade_to must
+// exist, must not be explicit_only, must not be more expensive than the source
+// alias, and must not form a downgrade cycle.
+func (c *Config) validateBudgetPolicies(add func(string, ...any)) {
+	for name, a := range c.Aliases {
+		if a == nil || a.Budget == "" {
+			continue
+		}
+		b := c.BudgetGuard.Budgets[a.Budget]
+		if b == nil || b.OnCapMode() != BudgetOnCapDowngrade {
+			continue
+		}
+		targetName := b.DowngradeTo
+		if targetName == "" {
+			continue // reported by validateBasics
+		}
+		target := c.Aliases[targetName]
+		if target == nil {
+			add("alias %q: budget %q downgrade_to references unknown alias %q", name, a.Budget, targetName)
+			continue
+		}
+		if targetName == name {
+			add("alias %q: budget %q downgrade_to must not point to the same alias", name, a.Budget)
+			continue
+		}
+		if target.ExplicitOnly {
+			add("alias %q: budget %q downgrade_to %q must not be explicit_only", name, a.Budget, targetName)
+		}
+		srcIn, srcOut := c.aliasMaxPrices(a, map[string]bool{name: true})
+		dstIn, dstOut := c.aliasMaxPrices(target, map[string]bool{targetName: true})
+		if dstIn > srcIn || dstOut > srcOut {
+			add("alias %q: budget %q downgrade_to %q must not be more expensive than the source alias", name, a.Budget, targetName)
+		}
+	}
+	for name := range c.Aliases {
+		seen := map[string]bool{}
+		cur := name
+		for cur != "" {
+			if seen[cur] {
+				if cur == name {
+					add("alias %q: budget downgrade_to cycle detected", name)
+				}
+				break
+			}
+			seen[cur] = true
+			a := c.Aliases[cur]
+			if a == nil || a.Budget == "" {
+				break
+			}
+			b := c.BudgetGuard.Budgets[a.Budget]
+			if b == nil || b.OnCapMode() != BudgetOnCapDowngrade {
+				break
+			}
+			cur = b.DowngradeTo
+		}
+	}
+}
+
+// aliasMaxPrices returns the highest configured input/output prices across an
+// alias. It is used only to validate that a downgrade target is not upward.
+func (c *Config) aliasMaxPrices(a *Alias, seen map[string]bool) (input, output float64) {
+	if a == nil {
+		return 0, 0
+	}
+	switch a.Type {
+	case "direct":
+		if p := c.Providers[a.Provider]; p != nil {
+			if m := p.Models[a.Model]; m != nil {
+				return m.CostPer1MInput, m.CostPer1MOutput
+			}
+		}
+	case "ladder":
+		for _, tier := range a.Tiers {
+			if seen[tier] {
+				continue
+			}
+			seen[tier] = true
+			in, out := c.aliasMaxPrices(c.Aliases[tier], seen)
+			if in > input {
+				input = in
+			}
+			if out > output {
+				output = out
+			}
+		}
+	default:
+		for _, e := range a.Pool {
+			p := c.Providers[e.Provider]
+			if p == nil {
+				continue
+			}
+			m := p.Models[e.Model]
+			if m == nil {
+				continue
+			}
+			if m.CostPer1MInput > input {
+				input = m.CostPer1MInput
+			}
+			if m.CostPer1MOutput > output {
+				output = m.CostPer1MOutput
+			}
+		}
+	}
+	return input, output
 }
 
 // AliasNames returns configured alias names in lexicographic order.

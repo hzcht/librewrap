@@ -91,6 +91,15 @@ func (c *Config) applyPoolHealthDefaults() {
 	if c.PoolHealth.MaxCooldownSec <= 0 {
 		c.PoolHealth.MaxCooldownSec = 300
 	}
+	if c.PoolHealth.RateLimitCooldownSec <= 0 {
+		c.PoolHealth.RateLimitCooldownSec = 15
+	}
+	if c.PoolHealth.ServerErrorCooldownSec <= 0 {
+		c.PoolHealth.ServerErrorCooldownSec = 60
+	}
+	if c.PoolHealth.NetworkCooldownSec <= 0 {
+		c.PoolHealth.NetworkCooldownSec = 90
+	}
 }
 
 func (c *Config) applyProviderDefaults() {

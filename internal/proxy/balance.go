@@ -84,28 +84,32 @@ func (s *Server) recordAttemptLoad(provider, model string, now time.Time) {
 	s.markStateDirty()
 }
 
-// sortBalanced orders candidates for the balanced strategy: lower priority
-// numbers stay first, then providers with fewer attempts today, then models
-// with fewer attempts today. Equal scores keep config order (stable sort).
-func (s *Server) sortBalanced(cands []candidate, alias *config.Alias, cfg *config.Config) {
-	if len(cands) < 2 {
-		return
+type poolSortData struct {
+	priorities map[string]int
+	provLoad   map[string]int64
+	modLoad    map[string]int64
+	provFrac   map[string]float64
+}
+
+func (s *Server) snapshotPoolSortData(cands []candidate, alias *config.Alias, cfg *config.Config) poolSortData {
+	d := poolSortData{
+		priorities: make(map[string]int, len(alias.Pool)),
+		provLoad:   make(map[string]int64, len(cands)),
+		modLoad:    make(map[string]int64, len(cands)),
+		provFrac:   make(map[string]float64, len(cands)),
 	}
-	priorities := make(map[string]int, len(alias.Pool))
 	for _, e := range alias.Pool {
-		priorities[healthKey(candidate{provider: e.Provider, model: e.Model})] = e.Priority
+		d.priorities[healthKey(candidate{provider: e.Provider, model: e.Model})] = e.Priority
 	}
 	now := s.now()
 	s.quotaMu.Lock()
+	defer s.quotaMu.Unlock()
 	s.ensureLoadDayLocked(now)
-	provLoad := make(map[string]int64, len(cands))
-	modLoad := make(map[string]int64, len(cands))
-	provFrac := make(map[string]float64, len(cands))
 	for _, c := range cands {
 		key := healthKey(c)
-		provLoad[c.provider] = s.providerLoad[c.provider]
-		modLoad[key] = s.modelLoad[key]
-		if _, ok := provFrac[c.provider]; !ok {
+		d.provLoad[c.provider] = s.providerLoad[c.provider]
+		d.modLoad[key] = s.modelLoad[key]
+		if _, ok := d.provFrac[c.provider]; !ok {
 			frac := 1.0
 			if prov := cfg.Providers[c.provider]; prov != nil {
 				q := s.quotaStateLocked(c.provider, now)
@@ -123,25 +127,84 @@ func (s *Server) sortBalanced(cands []candidate, alias *config.Alias, cfg *confi
 			if frac < 0 {
 				frac = 0
 			}
-			provFrac[c.provider] = frac
+			d.provFrac[c.provider] = frac
 		}
 	}
-	s.quotaMu.Unlock()
+	return d
+}
+
+// sortBalanced orders candidates for the balanced strategy: lower priority
+// numbers stay first, then providers with fewer attempts today, then models
+// with fewer attempts today. Equal scores keep config order (stable sort).
+func (s *Server) sortBalanced(cands []candidate, alias *config.Alias, cfg *config.Config) {
+	if len(cands) < 2 {
+		return
+	}
+	d := s.snapshotPoolSortData(cands, alias, cfg)
 	sort.SliceStable(cands, func(i, j int) bool {
 		ki, kj := healthKey(cands[i]), healthKey(cands[j])
-		pi, pj := priorities[ki], priorities[kj]
+		pi, pj := d.priorities[ki], d.priorities[kj]
 		if pi != pj {
 			return pi < pj
 		}
-		fi, fj := provFrac[cands[i].provider], provFrac[cands[j].provider]
+		fi, fj := d.provFrac[cands[i].provider], d.provFrac[cands[j].provider]
 		if fi != fj {
 			return fi > fj
 		}
-		li, lj := provLoad[cands[i].provider], provLoad[cands[j].provider]
+		li, lj := d.provLoad[cands[i].provider], d.provLoad[cands[j].provider]
 		if li != lj {
 			return li < lj
 		}
-		return modLoad[ki] < modLoad[kj]
+		return d.modLoad[ki] < d.modLoad[kj]
+	})
+}
+
+// sortCost orders candidates by catalog input price (then output price),
+// keeping unknown prices last. Lower priority numbers stay first, and free
+// pools (all zero prices) tie-break on the same provider headroom/load data as
+// balanced.
+func (s *Server) sortCost(cands []candidate, alias *config.Alias, cfg *config.Config) {
+	if len(cands) < 2 {
+		return
+	}
+	d := s.snapshotPoolSortData(cands, alias, cfg)
+	price := func(c candidate) (in, out float64, known bool) {
+		prov := cfg.Providers[c.provider]
+		if prov == nil {
+			return 0, 0, false
+		}
+		mdl := prov.Models[c.model]
+		if mdl == nil {
+			return 0, 0, false
+		}
+		return mdl.CostPer1MInput, mdl.CostPer1MOutput, true
+	}
+	sort.SliceStable(cands, func(i, j int) bool {
+		ki, kj := healthKey(cands[i]), healthKey(cands[j])
+		pi, pj := d.priorities[ki], d.priorities[kj]
+		if pi != pj {
+			return pi < pj
+		}
+		ini, outi, oki := price(cands[i])
+		inj, outj, okj := price(cands[j])
+		if oki != okj {
+			return oki
+		}
+		if oki && ini != inj {
+			return ini < inj
+		}
+		if oki && outi != outj {
+			return outi < outj
+		}
+		fi, fj := d.provFrac[cands[i].provider], d.provFrac[cands[j].provider]
+		if fi != fj {
+			return fi > fj
+		}
+		li, lj := d.provLoad[cands[i].provider], d.provLoad[cands[j].provider]
+		if li != lj {
+			return li < lj
+		}
+		return d.modLoad[ki] < d.modLoad[kj]
 	})
 }
 

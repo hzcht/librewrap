@@ -149,7 +149,7 @@ func (s *Server) previewTier(st *serverState, aliasName string, alias *config.Al
 		out.CapabilityError = capErr
 		return out
 	}
-	inputEstimate := estimateInputTokens(rawBody)
+	inputEstimate := estimateInputTokensFor(req, rawBody)
 	assumedOut := st.cfg.BudgetGuard.AssumedMaxOutputTokens
 	for _, c := range filtered {
 		prov := st.cfg.Providers[c.provider]
@@ -209,7 +209,7 @@ func (s *Server) previewBudget(st *serverState, alias *config.Alias, cands []can
 		if !ok {
 			return false, 0, false, est, fmt.Errorf("unknown named budget %q", alias.Budget)
 		}
-		allowed, remaining, limited = budgetAllows(status, est, bcfg.HardStopEnabled())
+		allowed, remaining, limited = budgetAllows(status, est, bcfg.HardStopEnabled() && bcfg.OnCapMode() != config.BudgetOnCapWarn)
 		return allowed, remaining, limited, est, nil
 	}
 	status := s.guard.Status()

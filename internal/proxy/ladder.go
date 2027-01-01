@@ -16,7 +16,7 @@ import (
 // client byte. Failures inside a tier stay inside that tier; escalation to the
 // next (explicitly configured, budget-capped) tier happens only when the tier
 // is unavailable, exhausted or cannot serve the request technically.
-func (s *Server) handleLadderChat(st *serverState, w http.ResponseWriter, r *http.Request, req map[string]any, rawBody []byte, logger *slog.Logger, start time.Time, requestID, ladderName string, ladder *config.Alias) {
+func (s *Server) handleLadderChat(st *serverState, w http.ResponseWriter, r *http.Request, req map[string]any, rawBody []byte, logger *slog.Logger, start time.Time, requestID, ladderName string, ladder *config.Alias, depth int) {
 	stream, _ := req["stream"].(bool)
 	sessionKey, source := s.stickySessionKey(ladder, r, req)
 	s.stats.recordStickySource(source)
@@ -31,7 +31,7 @@ func (s *Server) handleLadderChat(st *serverState, w http.ResponseWriter, r *htt
 		s.preflightFail(logger, start, requestID, ladderName, "no_candidates", http.StatusInternalServerError, candidate{}, 0)
 		return
 	}
-	inputEstimate := estimateInputTokens(rawBody)
+	inputEstimate := estimateInputTokensFor(req, rawBody)
 	deadline := time.Duration(st.cfg.Server.FailoverDeadlineSec) * time.Second
 	totalAttempts := 0
 	saw429 := false
@@ -90,13 +90,17 @@ func (s *Server) handleLadderChat(st *serverState, w http.ResponseWriter, r *htt
 		reserved := 0.0
 		currBudget := ""
 		if ta.Budget != "" || ta.BudgetGuardEnforced {
-			rsv, b, ok := s.reserveBudget(st, w, ta, cands, inputEstimate, req, requestID)
-			if !ok {
+			resv := s.reserveBudget(st, w, ta, cands, inputEstimate, req, requestID)
+			if resv.downgradeTo != "" {
+				s.downgradeChat(st, w, r, req, rawBody, logger, start, requestID, tierName, resv.downgradeTo, depth)
+				return
+			}
+			if !resv.ok {
 				res := attemptResult{status: st.cfg.BudgetGuard.OnLimitExceeded.HTTPStatus, errorCode: "budget_exhausted", attempts: totalAttempts, written: true}
 				s.finishChat(st, logger, start, requestID, chatPlan{aliasName: ladderName, alias: ladder, stream: stream}, res)
 				return
 			}
-			reserved, currBudget = rsv, b
+			reserved, currBudget = resv.reserved, resv.budget
 		}
 		res := s.attemptCandidatesOpt(st, r.Context(), w, req, ladderName, ta, cands, stream, reserved, start, requestID, logger, false)
 		totalAttempts += res.attempts
@@ -249,16 +253,52 @@ func setNextResetHeader(w http.ResponseWriter, seconds int) {
 
 // handleLadder is kept separate from handleChat so the regular single-alias
 // path stays unchanged.
+const maxDowngradeHops = 8
+
 func (s *Server) dispatchChat(st *serverState, w http.ResponseWriter, r *http.Request, req map[string]any, rawBody []byte, logger *slog.Logger, start time.Time, requestID string) {
 	modelName, _ := req["model"].(string)
-	if alias := st.cfg.Aliases[modelName]; alias != nil && alias.Type == "ladder" {
-		s.handleLadderChat(st, w, r, req, rawBody, logger, start, requestID, modelName, alias)
+	s.dispatchAlias(st, w, r, req, rawBody, logger, start, requestID, modelName, 0)
+}
+
+func (s *Server) dispatchAlias(st *serverState, w http.ResponseWriter, r *http.Request, req map[string]any, rawBody []byte, logger *slog.Logger, start time.Time, requestID, modelName string, depth int) {
+	alias := st.cfg.Aliases[modelName]
+	if alias == nil {
+		writeAPIError(w, http.StatusNotFound, "invalid_request_error", "model_not_found", fmt.Sprintf("model %q is not configured", modelName))
+		s.preflightFail(logger, start, requestID, modelName, "model_not_found", http.StatusNotFound, candidate{}, 0)
 		return
 	}
-	plan, ok := s.planChat(st, w, r, req, rawBody, logger, start, requestID)
+	if alias.Type == "ladder" {
+		s.handleLadderChat(st, w, r, req, rawBody, logger, start, requestID, modelName, alias, depth)
+		return
+	}
+	plan, downgradeTo, ok := s.planChat(st, w, r, req, rawBody, logger, start, requestID, modelName, alias)
+	if downgradeTo != "" {
+		s.downgradeChat(st, w, r, req, rawBody, logger, start, requestID, modelName, downgradeTo, depth)
+		return
+	}
 	if !ok {
 		return
 	}
 	res := s.attemptCandidates(st, r.Context(), w, req, plan.aliasName, plan.alias, plan.candidates, plan.stream, plan.reserved, start, requestID, logger)
 	s.finishChat(st, logger, start, requestID, plan, res)
+}
+
+// downgradeChat routes a cap-exhausted alias to its configured cheaper alias.
+// Depth is bounded so a misconfigured graph can never recurse forever; config
+// validation also rejects cycles and upward targets.
+func (s *Server) downgradeChat(st *serverState, w http.ResponseWriter, r *http.Request, req map[string]any, rawBody []byte, logger *slog.Logger, start time.Time, requestID, from, to string, depth int) {
+	if depth >= maxDowngradeHops || st.cfg.Aliases[to] == nil {
+		lim := st.cfg.BudgetGuard.OnLimitExceeded
+		msg := fmt.Sprintf("Budget downgrade target %q is unavailable", to)
+		if depth >= maxDowngradeHops {
+			msg = "Budget downgrade depth exceeded"
+		}
+		writeAPIError(w, lim.HTTPStatus, lim.ErrorType, "budget_exhausted", msg)
+		s.preflightFail(logger, start, requestID, from, "budget_exhausted", lim.HTTPStatus, candidate{}, 0)
+		return
+	}
+	w.Header().Set("X-Librewrap-Downgraded-From", from)
+	w.Header().Set("X-Librewrap-Downgraded-To", to)
+	logger.Info("budget cap reached; downgrading", "op", "chat", "request_id", requestID, "from", from, "to", to)
+	s.dispatchAlias(st, w, r, req, rawBody, logger, start, requestID, to, depth+1)
 }

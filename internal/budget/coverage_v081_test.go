@@ -2,7 +2,6 @@ package budget
 
 import (
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -43,7 +42,7 @@ func TestNewInitializesMissingLedgerMapsAndReconciles(t *testing.T) {
 	if !ok || st.SpentToday != 2 || st.SpentMonth != 2 || st.Reserved != 0 {
 		t.Fatalf("reconciled status = %+v ok=%v", st, ok)
 	}
-	if g.ledger.Version != 2 {
+	if g.ledger.Version != ledgerVersion {
 		t.Fatalf("ledger version = %d", g.ledger.Version)
 	}
 }
@@ -175,16 +174,7 @@ func TestCommitNamedNegativeInputsAndRemainingEdges(t *testing.T) {
 	}
 }
 
-func TestPersistMarshalErrorAndReplaceFileAtomicErrors(t *testing.T) {
-	g, err := New(Options{StoragePath: filepath.Join(t.TempDir(), "usage.json"), Currency: "RUB"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	g.ledger.SpentDaily["bad"] = math.NaN()
-	if err := g.Commit(0, 1); err == nil || !strings.Contains(err.Error(), "encode ledger") {
-		t.Fatalf("NaN ledger must fail encoding: %v", err)
-	}
-
+func TestPersistReplaceFileAtomicErrors(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "ledger.json")
 	if err := os.Mkdir(target+".tmp", 0o700); err != nil {

@@ -2,7 +2,6 @@ package budget
 
 import (
 	"fmt"
-	"math"
 	"time"
 )
 
@@ -65,9 +64,7 @@ func (g *Guard) SetBudgets(in map[string]BudgetConfig) {
 // ReserveNamed durably holds an upper-bound estimate in a named budget.
 // It is fail-closed: a ledger write failure releases the reservation and denies.
 func (g *Guard) ReserveNamed(name, reqID string, estimate float64) (bool, error) {
-	if estimate < 0 {
-		estimate = 0
-	}
+	estimateUnits := toUnits(estimate)
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	b, ok := g.budgets[name]
@@ -79,10 +76,10 @@ func (g *Guard) ReserveNamed(name, reqID string, estimate float64) (bool, error)
 	nl := g.budgetLedgerLocked(name)
 	rolloverLocked(nl, day, month)
 	reserved := g.reservedBy[name]
-	if b.HardStop && b.DailyLimit > 0 && nl.Day.Spent+reserved+estimate > b.DailyLimit+epsilon {
+	if b.HardStop && b.DailyLimit > 0 && nl.Day.Spent+reserved+estimateUnits > toUnits(b.DailyLimit) {
 		return false, nil
 	}
-	if b.HardStop && b.MonthlyLimit > 0 && nl.Month.Spent+reserved+estimate > b.MonthlyLimit+epsilon {
+	if b.HardStop && b.MonthlyLimit > 0 && nl.Month.Spent+reserved+estimateUnits > toUnits(b.MonthlyLimit) {
 		return false, nil
 	}
 	if reqID == "" {
@@ -93,8 +90,8 @@ func (g *Guard) ReserveNamed(name, reqID string, estimate float64) (bool, error)
 	}
 	prevReserved := g.reservedBy[name]
 	prevEntry := g.ledger.Pending[reqID]
-	g.reservedBy[name] = reserved + estimate
-	g.ledger.Pending[reqID] = &pendingEntry{Budget: name, Amount: estimate, TS: now.UTC().Format(time.RFC3339Nano)}
+	g.reservedBy[name] = reserved + estimateUnits
+	g.ledger.Pending[reqID] = &pendingEntry{Budget: name, Amount: estimateUnits, TS: now.UTC().Format(time.RFC3339Nano)}
 	if err := g.persistLocked(); err != nil {
 		g.reservedBy[name] = prevReserved
 		if prevEntry == nil {
@@ -109,12 +106,8 @@ func (g *Guard) ReserveNamed(name, reqID string, estimate float64) (bool, error)
 
 // CommitNamed replaces a named reservation with its actual cost (or releases it when actual is 0).
 func (g *Guard) CommitNamed(name, reqID string, reserved, actual float64) error {
-	if reserved < 0 {
-		reserved = 0
-	}
-	if actual < 0 {
-		actual = 0
-	}
+	reservedUnits := toUnits(reserved)
+	actualUnits := toUnits(actual)
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	b, ok := g.budgets[name]
@@ -127,20 +120,19 @@ func (g *Guard) CommitNamed(name, reqID string, reserved, actual float64) error 
 	rolloverLocked(nl, day, month)
 	if p, ok := g.ledger.Pending[reqID]; ok {
 		if p.Amount > 0 {
-			reserved = p.Amount
+			reservedUnits = p.Amount
 		}
 		delete(g.ledger.Pending, reqID)
 	}
-	g.reservedBy[name] -= reserved
-	if g.reservedBy[name] < epsilon {
+	g.reservedBy[name] -= reservedUnits
+	if g.reservedBy[name] < 0 {
 		g.reservedBy[name] = 0
 	}
-	if actual > 0 {
-		nl.Day.Spent += actual
-		nl.Month.Spent += actual
+	if actualUnits > 0 {
+		nl.Day.Spent += actualUnits
+		nl.Month.Spent += actualUnits
 		g.ledger.UpdatedAt = now.UTC().Format(time.RFC3339)
 	}
-	g.ledger.Version = 2
 	return g.persistLocked()
 }
 
@@ -164,14 +156,14 @@ func (g *Guard) namedStatusLocked(name string, b BudgetConfig, now time.Time) St
 		Currency:     g.currency,
 		DailyLimit:   b.DailyLimit,
 		MonthlyLimit: b.MonthlyLimit,
-		Reserved:     g.reservedBy[name],
+		Reserved:     fromUnits(g.reservedBy[name]),
 	}
 	if nl != nil {
 		if nl.Day.Key == day {
-			st.SpentToday = nl.Day.Spent
+			st.SpentToday = fromUnits(nl.Day.Spent)
 		}
 		if nl.Month.Key == month {
-			st.SpentMonth = nl.Month.Spent
+			st.SpentMonth = fromUnits(nl.Month.Spent)
 		}
 	}
 	return st
@@ -202,27 +194,45 @@ func (g *Guard) NamedStatuses() map[string]Status {
 
 // RemainingNamed returns the tightest remaining cap (daily or monthly) and false when unlimited.
 func (g *Guard) RemainingNamed(name string) (float64, bool) {
-	st, ok := g.NamedStatus(name)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	b, ok := g.budgets[name]
 	if !ok {
 		return 0, false
 	}
-	rem := math.Inf(1)
+	now := g.now()
+	day, month := g.boundaries(now, b)
+	nl := g.ledger.Budgets[name]
+	var daySpent, monthSpent int64
+	if nl != nil {
+		if nl.Day.Key == day {
+			daySpent = nl.Day.Spent
+		}
+		if nl.Month.Key == month {
+			monthSpent = nl.Month.Spent
+		}
+	}
+	var rem int64
 	limited := false
-	if st.DailyLimit > 0 {
+	check := func(limit float64, spent int64) {
+		if limit <= 0 {
+			return
+		}
+		r := toUnits(limit) - spent - g.reservedBy[name]
+		if !limited || r < rem {
+			rem = r
+		}
 		limited = true
-		rem = math.Min(rem, st.DailyLimit-st.SpentToday-st.Reserved)
 	}
-	if st.MonthlyLimit > 0 {
-		limited = true
-		rem = math.Min(rem, st.MonthlyLimit-st.SpentMonth-st.Reserved)
-	}
+	check(b.DailyLimit, daySpent)
+	check(b.MonthlyLimit, monthSpent)
 	if !limited {
 		return 0, false
 	}
 	if rem < 0 {
 		rem = 0
 	}
-	return rem, true
+	return fromUnits(rem), true
 }
 
 // reconcilePendingLocked settles durable reservations left by a previous process.
@@ -249,7 +259,6 @@ func (g *Guard) reconcilePendingLocked() error {
 		}
 		delete(g.ledger.Pending, id)
 	}
-	g.reservedBy = map[string]float64{}
-	g.ledger.Version = 2
+	g.reservedBy = map[string]int64{}
 	return g.persistLocked()
 }

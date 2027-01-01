@@ -285,15 +285,15 @@ func TestHealthQuotaAndLimits(t *testing.T) {
 	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
 	h := newCandidateHealth(time.Second, 5*time.Second)
 	h.now = func() time.Time { return now }
-	h.SetLimits(0, time.Second, 0)
+	h.SetPolicy(healthOptions{Base: 0, Max: time.Second})
 	if h.base != defaultHealthBaseCooldown || h.max != defaultHealthBaseCooldown || h.quotaMax != defaultHealthBaseCooldown {
-		t.Fatalf("defaults after SetLimits(0,1s,0): base=%v max=%v quota=%v", h.base, h.max, h.quotaMax)
+		t.Fatalf("defaults after SetPolicy(0,1s,0): base=%v max=%v quota=%v", h.base, h.max, h.quotaMax)
 	}
-	h.SetLimits(2*time.Second, time.Second, 0)
+	h.SetPolicy(healthOptions{Base: 2 * time.Second, Max: time.Second})
 	if h.base != 2*time.Second || h.max != 2*time.Second || h.quotaMax != 2*time.Second {
-		t.Fatalf("clamp after SetLimits(2s,1s,0): %v %v %v", h.base, h.max, h.quotaMax)
+		t.Fatalf("clamp after SetPolicy(2s,1s,0): %v %v %v", h.base, h.max, h.quotaMax)
 	}
-	h.SetLimits(time.Minute, 2*time.Minute, time.Hour)
+	h.SetPolicy(healthOptions{Base: time.Minute, Max: 2 * time.Minute, QuotaMax: time.Hour})
 	c := candidate{provider: "p", model: "m"}
 	h.failQuota(c, http.StatusTooManyRequests, 0)
 	snap := h.snapshot()

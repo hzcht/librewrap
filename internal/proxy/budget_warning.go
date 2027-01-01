@@ -82,3 +82,14 @@ func (s *Server) setBudgetWarningHeader(w http.ResponseWriter, budgetName string
 	w.Header().Set("X-Librewrap-Budget-Warning", fmt.Sprintf("%s: %.0f%% used, %.2f %s remaining",
 		budgetHeaderName(budgetName), ratio*100, remaining, st.Currency))
 }
+
+// setBudgetOverflowWarning marks a request allowed past a named budget cap by
+// on_cap: warn. It never denies a request.
+func (s *Server) setBudgetOverflowWarning(w http.ResponseWriter, budgetName string) {
+	name := budgetHeaderName(budgetName)
+	w.Header().Set("X-Warning", fmt.Sprintf("budget %q cap reached; request allowed by on_cap=warn", name))
+	if w.Header().Get("X-Librewrap-Budget-Warning") == "" {
+		w.Header().Set("X-Librewrap-Budget-Warning", fmt.Sprintf("%s: 100%% used, 0.00 %s remaining",
+			name, s.currentCfg().BudgetGuard.Currency))
+	}
+}

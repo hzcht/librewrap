@@ -3,6 +3,34 @@
 Notable changes to librewrap. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions track `buildVersion` in `cmd/librewrap/main.go`.
 
+## [Unreleased]
+
+### Added
+
+- Named budgets now support `on_cap: block | downgrade | warn`:
+  `downgrade` with `downgrade_to` re-dispatches a cap-exhausted request to a
+  cheaper, non-`explicit_only` alias (validated for target existence, downward
+  price, and cycles) and marks it with `X-Librewrap-Downgraded-From/To`; `warn`
+  allows the request past the cap with `X-Warning` and
+  `X-Librewrap-Budget-Warning`. Default remains fail-closed `block`.
+
+### Changed
+
+- Budget ledger schema v3 stores all amounts as int64 units of 1/10000 currency
+  (no float64 drift); existing v2 ledgers are converted and rewritten atomically
+  on first load.
+- Cost-optimized pool strategy (`strategy: cost`): catalog input price, then
+  output price, unknown prices last, with balanced-style headroom/load tie-breaks.
+- Pool cooldown defaults are differentiated by failure class (429 15s, 5xx 60s,
+  network/timeout 90s), still double per consecutive failure and cap at
+  `max_cooldown_sec`; `pool_health.jitter` (default 0.2) applies downward jitter
+  to computed cooldowns. Retry-After is not jittered.
+- Preflight input-token estimate uses the LLM0 message-framing formula
+  `sum(len(role) + len(content) + 4) / 4` with raw-body fallback.
+- Added reflection tests enforcing that persisted ledger/state/recent-request
+  schemas contain no body-capable fields, and `bench/` with a fake-upstream load
+  matrix and proxy-overhead benchmarks.
+
 ## [0.9.3] - 2027-01-01
 
 ### Added

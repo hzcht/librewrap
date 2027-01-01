@@ -51,7 +51,7 @@ func TestCandidateHealthBackoffAndHalfOpen(t *testing.T) {
 	if st.retryAfterSec != 2 {
 		t.Fatalf("second consecutive failure delay = %d, want 2", st.retryAfterSec)
 	}
-	if got := h.backoff(10); got != 5*time.Second {
+	if got := h.backoffFrom(h.base, 10); got != 5*time.Second {
 		t.Fatalf("backoff cap = %v, want 5s", got)
 	}
 	now = now.Add(2 * time.Second)

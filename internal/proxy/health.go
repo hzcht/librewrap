@@ -1,6 +1,8 @@
 package proxy
 
 import (
+	crand "crypto/rand"
+	"encoding/binary"
 	"math"
 	"net/http"
 	"sort"
@@ -73,7 +75,24 @@ type candidateHealth struct {
 	base             time.Duration
 	max              time.Duration
 	quotaMax         time.Duration
+	rateLimit        time.Duration
+	serverError      time.Duration
+	network          time.Duration
+	jitter           float64
+	randFloat        func() float64
 	now              func() time.Time
+}
+
+// healthOptions carries per-class cooldowns and jitter. Zero class values fall
+// back to Base.
+type healthOptions struct {
+	Base        time.Duration
+	Max         time.Duration
+	QuotaMax    time.Duration
+	RateLimit   time.Duration
+	ServerError time.Duration
+	Network     time.Duration
+	Jitter      float64
 }
 
 func newCandidateHealth(base, max time.Duration) *candidateHealth {
@@ -92,17 +111,60 @@ func newCandidateHealth(base, max time.Duration) *candidateHealth {
 		base:             base,
 		max:              max,
 		quotaMax:         defaultQuotaMaxCooldown,
+		randFloat:        randomFloat,
 		now:              time.Now,
 	}
 }
 
-// SetLimits updates cooldown bounds in place, preserving active cooldowns.
-func (h *candidateHealth) SetLimits(base, max, quotaMax time.Duration) {
+func newCandidateHealthWithOptions(opts healthOptions) *candidateHealth {
+	h := newCandidateHealth(opts.Base, opts.Max)
+	h.rateLimit = opts.RateLimit
+	h.serverError = opts.ServerError
+	h.network = opts.Network
+	h.jitter = clampJitter(opts.Jitter)
+	if opts.QuotaMax > 0 {
+		h.quotaMax = opts.QuotaMax
+		if h.quotaMax < h.max {
+			h.quotaMax = h.max
+		}
+	}
+	return h
+}
+
+func randomFloat() float64 {
+	var b [8]byte
+	if _, err := crand.Read(b[:]); err != nil {
+		return 0.5
+	}
+	return float64(binary.LittleEndian.Uint64(b[:])>>11) / (1 << 53)
+}
+
+func clampJitter(j float64) float64 {
+	if math.IsNaN(j) || j < 0 {
+		return 0
+	}
+	if j > 1 {
+		return 1
+	}
+	return j
+}
+
+// SetPolicy updates cooldown policy in place, preserving active cooldowns.
+func (h *candidateHealth) SetPolicy(opts healthOptions) {
+	base := opts.Base
 	if base <= 0 {
 		base = defaultHealthBaseCooldown
 	}
+	max := opts.Max
+	if max <= 0 {
+		max = defaultHealthMaxCooldown
+	}
 	if max < base {
 		max = base
+	}
+	quotaMax := opts.QuotaMax
+	if quotaMax <= 0 {
+		quotaMax = max
 	}
 	if quotaMax < max {
 		quotaMax = max
@@ -112,6 +174,10 @@ func (h *candidateHealth) SetLimits(base, max, quotaMax time.Duration) {
 	h.base = base
 	h.max = max
 	h.quotaMax = quotaMax
+	h.rateLimit = opts.RateLimit
+	h.serverError = opts.ServerError
+	h.network = opts.Network
+	h.jitter = clampJitter(opts.Jitter)
 }
 
 func healthKey(c candidate) string {
@@ -212,11 +278,15 @@ func (h *candidateHealth) failWithClass(c candidate, status int, retryAfter, cla
 	e.model = c.model
 	e.failures++
 	e.lastStatus = status
-	delay := h.backoff(e.failures)
+	delay := h.backoffFrom(h.failureBase(status, class), e.failures)
 	if status == http.StatusTooManyRequests {
 		if ra := parseRetryAfter(retryAfter, now); ra > 0 {
 			delay = ra
+		} else {
+			delay = h.applyJitter(delay)
 		}
+	} else {
+		delay = h.applyJitter(delay)
 	}
 	if delay > h.max {
 		delay = h.max
@@ -224,6 +294,44 @@ func (h *candidateHealth) failWithClass(c candidate, status int, retryAfter, cla
 	e.reason = reasonForFailure(status, class)
 	e.until = now.Add(delay)
 	h.entries[key] = e
+}
+
+// failureBase returns the first-failure cooldown for the failure class.
+func (h *candidateHealth) failureBase(status int, class string) time.Duration {
+	switch {
+	case status == 0 || class == timeoutReason || status == http.StatusRequestTimeout || status == http.StatusGatewayTimeout:
+		if h.network > 0 {
+			return h.network
+		}
+	case status == http.StatusTooManyRequests:
+		if h.rateLimit > 0 {
+			return h.rateLimit
+		}
+	case status >= 500 && status <= 599:
+		if h.serverError > 0 {
+			return h.serverError
+		}
+	}
+	return h.base
+}
+
+// applyJitter scales delay downward by a random fraction in [1-jitter, 1].
+// Jitter 1 is full jitter [0, delay]; 0 disables it. Callers must hold h.mu.
+func (h *candidateHealth) applyJitter(delay time.Duration) time.Duration {
+	if delay <= 0 || h.jitter <= 0 {
+		return delay
+	}
+	r := randomFloat()
+	if h.randFloat != nil {
+		r = h.randFloat()
+	}
+	if r < 0 {
+		r = 0
+	} else if r > 1 {
+		r = 1
+	}
+	factor := 1 - h.jitter + h.jitter*r
+	return time.Duration(float64(delay) * factor)
 }
 
 // failQuota opens a long cooldown (up to quotaMax) for a provider quota reset.
@@ -329,8 +437,8 @@ func (h *candidateHealth) succeed(c candidate) {
 	}
 }
 
-func (h *candidateHealth) backoff(failures int) time.Duration {
-	delay := h.base
+func (h *candidateHealth) backoffFrom(base time.Duration, failures int) time.Duration {
+	delay := base
 	for i := 1; i < failures && delay < h.max; i++ {
 		delay *= 2
 	}

@@ -116,10 +116,7 @@ func New(cfg *config.Config, guard *budget.Guard, logger *slog.Logger) *Server {
 	clients := buildClients(cfg, headerTimeout)
 	var health *candidateHealth
 	if cfg.PoolHealth.IsEnabled() {
-		health = newCandidateHealth(
-			time.Duration(cfg.PoolHealth.BaseCooldownSec)*time.Second,
-			time.Duration(cfg.PoolHealth.MaxCooldownSec)*time.Second,
-		)
+		health = newCandidateHealthWithOptions(healthOptionsFromConfig(cfg))
 	}
 	s := &Server{
 		cfg:          cfg,
@@ -145,6 +142,19 @@ func New(cfg *config.Config, guard *budget.Guard, logger *slog.Logger) *Server {
 		s.loadStateFrom(cfg.Server.StateFile, now)
 	}
 	return s
+}
+
+func healthOptionsFromConfig(cfg *config.Config) healthOptions {
+	ph := cfg.PoolHealth
+	return healthOptions{
+		Base:        time.Duration(ph.BaseCooldownSec) * time.Second,
+		Max:         time.Duration(ph.MaxCooldownSec) * time.Second,
+		QuotaMax:    defaultQuotaMaxCooldown,
+		RateLimit:   time.Duration(ph.RateLimitCooldownSec) * time.Second,
+		ServerError: time.Duration(ph.ServerErrorCooldownSec) * time.Second,
+		Network:     time.Duration(ph.NetworkCooldownSec) * time.Second,
+		Jitter:      ph.JitterFraction(),
+	}
 }
 
 func buildClients(cfg *config.Config, headerTimeout time.Duration) map[*config.Provider]*http.Client {
@@ -245,14 +255,12 @@ func (s *Server) Reload(newCfg *config.Config) error {
 		provSem:  buildSemaphores(newCfg),
 		loadedAt: now,
 	}
-	base := time.Duration(newCfg.PoolHealth.BaseCooldownSec) * time.Second
-	max := time.Duration(newCfg.PoolHealth.MaxCooldownSec) * time.Second
 	h := s.getHealth()
 	if newCfg.PoolHealth.IsEnabled() {
 		if h != nil {
-			h.SetLimits(base, max, defaultQuotaMaxCooldown)
+			h.SetPolicy(healthOptionsFromConfig(newCfg))
 		} else {
-			h = newCandidateHealth(base, max)
+			h = newCandidateHealthWithOptions(healthOptionsFromConfig(newCfg))
 			s.setHealth(h)
 		}
 	} else if h != nil {

@@ -31,8 +31,8 @@ func benchmarkGuard(b *testing.B, budgets int) *Guard {
 	for i := 0; i < budgets; i++ {
 		name := fmt.Sprintf("b%d", i)
 		g.ledger.Budgets[name] = &namedLedger{
-			Day:   dayLedger{Key: "2026-12-29", Spent: 1.5},
-			Month: monthLedger{Key: "2026-12", Spent: 12.5},
+			Day:   dayLedger{Key: "2026-12-29", Spent: toUnits(1.5)},
+			Month: monthLedger{Key: "2026-12", Spent: toUnits(12.5)},
 		}
 	}
 	return g

@@ -43,14 +43,15 @@ commit secret values; tests must use dummy `t.Setenv` values.
 | `internal/jsonc` | Comment/trailing-comma stripping and offset-preserving JSONC parser for safe config edits. |
 | `internal/config` | Strict YAML (`KnownFields`), `${ENV}` expansion, defaults, validation, strategies, provider guards; contract in `doc.go`. |
 | `internal/netx` | Per-provider HTTP transport with explicit route (`proxy_url` → `proxy.url` → environment). |
-| `internal/budget` | JSON ledger v2 Guard: legacy `Reserve` → `Commit` plus named budgets and durable `pending` reservations (`named.go`) with `MarkFirstByte`, startup reconciliation, `NamedStatuses`; fsync + atomic replace; live `UpdateLimits`/`SetDayBoundary`/`SetBudgets`. |
+| `internal/budget` | JSON ledger v3 (int64 1/10000 units) Guard: legacy `Reserve` → `Commit` plus named budgets and durable `pending` reservations (`named.go`) with `MarkFirstByte`, startup reconciliation, `NamedStatuses`; fsync + atomic replace; live `UpdateLimits`/`SetDayBoundary`/`SetBudgets`. |
 | `internal/proxy/server.go` | `Server`, `serverState` atomic snapshot, `Reload`, `Handler` routes/auth, sticky key store, key pool, model listing. |
 | `internal/proxy/handler.go` | `handleChat`, preflight errors, budget reserve (named-budget durable / legacy), token resolution, request logs. |
 | `internal/proxy/ladder.go` | `handleLadderChat`: ordered tiers, `escalate_on`, min-reserve check, per-tier budget reserve, escalation headers, sticky re-stick. |
 | `internal/proxy/upstream.go` | Attempt queue, failover deadline, key rotation, streaming relay, per-model stream idle timeout, `param_dialect`, `supports_stream_options`, first-byte budget marking. |
 | `internal/proxy/health.go` | Candidate/provider cooldowns, reasons, `Retry-After`/quota reset parsing hooks, `/stats` cooldown views. |
 | `internal/proxy/classify.go` | Failure classification, quota markers/reset parsing, capability/context filtering, lineage hashes, alias limits. |
-| `internal/proxy/balance.go` | Scarcity-aware `balanced` ordering, UTC-day load counters, proactive provider quotas, passive rate hints, `/stats.provider_usage`. |
+| `internal/proxy/balance.go` | Scarcity-aware `balanced`, `latency` and catalog-price `cost` ordering, UTC-day load counters, proactive provider quotas, passive rate hints, `/stats.provider_usage`. |
+| `bench/` | Reproducible fake-upstream load matrix (`healthy`/`429`/`stall`/`mid-break`) and proxy-overhead benchmarks; `BENCH_LOAD=1` gates the slow matrix. |
 | `internal/proxy/state.go` | Optional atomic state snapshot (`server.state_file`): load, dirty flush, shutdown flush. |
 | `internal/proxy/preview.go` | Read-only `PreviewRoute`: tier/candidate/capability/budget simulation without network or state mutation. |
 | `internal/proxy/budget_warning.go` | Budget soft-warning helper (`X-Librewrap-Budget-Warning`, used-rect ratio shared with metrics/doctor). |
@@ -76,7 +77,7 @@ commit secret values; tests must use dummy `t.Setenv` values.
   `explicit_only` and validation rejects it in a ladder. Never fall back to paid
   silently.
 - Named-budget reservations happen before the paid upstream call, are written to
-  ledger v2 with fsync + atomic rename, fail closed on write errors, and are
+  ledger v3 with fsync + atomic rename, fail closed on write errors, and are
   released/committed exactly once. Pending entries reconcile at startup by
   `first_byte`. `budget_exhausted` stops a ladder; `client_error` never escalates.
 - Failover only before the first meaningful SSE `data:` chunk and before any client

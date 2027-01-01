@@ -13,7 +13,6 @@ import (
 const (
 	dayLayout   = "2006-01-02"
 	monthLayout = "2006-01"
-	epsilon     = 1e-9
 )
 
 // Options configures a Guard; zero limits disable the corresponding cap.
@@ -42,10 +41,10 @@ type Guard struct {
 	currency     string
 	dailyLimit   float64
 	monthlyLimit float64
-	reserved     float64
+	reserved     int64
 	dayBoundary  string
 	budgets      map[string]BudgetConfig
-	reservedBy   map[string]float64
+	reservedBy   map[string]int64
 	ledger       ledger
 	now          func() time.Time
 }
@@ -53,8 +52,8 @@ type Guard struct {
 type ledger struct {
 	Version      int                      `json:"version,omitempty"`
 	Currency     string                   `json:"currency,omitempty"`
-	SpentDaily   map[string]float64       `json:"spent_daily,omitempty"`
-	SpentMonthly map[string]float64       `json:"spent_monthly,omitempty"`
+	SpentDaily   map[string]int64         `json:"spent_daily_units,omitempty"`
+	SpentMonthly map[string]int64         `json:"spent_monthly_units,omitempty"`
 	Budgets      map[string]*namedLedger  `json:"budgets,omitempty"`
 	Pending      map[string]*pendingEntry `json:"pending,omitempty"`
 	UpdatedAt    string                   `json:"updated_at,omitempty"`
@@ -63,24 +62,24 @@ type ledger struct {
 type namedLedger struct {
 	Day      dayLedger   `json:"day"`
 	Month    monthLedger `json:"month"`
-	Reserved float64     `json:"reserved,omitempty"`
+	Reserved int64       `json:"reserved_units,omitempty"`
 }
 
 type dayLedger struct {
-	Key   string  `json:"key"`
-	Spent float64 `json:"spent"`
+	Key   string `json:"key"`
+	Spent int64  `json:"spent_units"`
 }
 
 type monthLedger struct {
-	Key   string  `json:"key"`
-	Spent float64 `json:"spent"`
+	Key   string `json:"key"`
+	Spent int64  `json:"spent_units"`
 }
 
 type pendingEntry struct {
-	Budget    string  `json:"budget"`
-	Amount    float64 `json:"amount"`
-	TS        string  `json:"ts"`
-	FirstByte bool    `json:"first_byte"`
+	Budget    string `json:"budget"`
+	Amount    int64  `json:"amount_units"`
+	TS        string `json:"ts"`
+	FirstByte bool   `json:"first_byte"`
 }
 
 // Status is a point-in-time snapshot of the guard state for CLI reporting.
@@ -106,7 +105,7 @@ func New(opts Options) (*Guard, error) {
 		monthlyLimit: opts.MonthlyLimit,
 		dayBoundary:  normalizeBoundary(opts.DayBoundary),
 		budgets:      cloneBudgets(opts.Budgets),
-		reservedBy:   map[string]float64{},
+		reservedBy:   map[string]int64{},
 		now:          time.Now,
 		ledger:       newLedger(opts.Currency),
 	}
@@ -120,7 +119,20 @@ func New(opts Options) (*Guard, error) {
 	if len(data) == 0 {
 		return g, nil
 	}
-	if err := json.Unmarshal(data, &g.ledger); err != nil {
+	var probe struct {
+		Version int `json:"version"`
+	}
+	if err := json.Unmarshal(data, &probe); err != nil {
+		return nil, fmt.Errorf("budget: parse ledger %q: %w", opts.StoragePath, err)
+	}
+	migrated := probe.Version < ledgerVersion
+	if migrated {
+		var old ledgerV2
+		if err := json.Unmarshal(data, &old); err != nil {
+			return nil, fmt.Errorf("budget: parse ledger %q: %w", opts.StoragePath, err)
+		}
+		g.ledger = old.convert()
+	} else if err := json.Unmarshal(data, &g.ledger); err != nil {
 		return nil, fmt.Errorf("budget: parse ledger %q: %w", opts.StoragePath, err)
 	}
 	if g.ledger.Currency != "" && opts.Currency != "" && g.ledger.Currency != opts.Currency {
@@ -128,10 +140,10 @@ func New(opts Options) (*Guard, error) {
 	}
 	g.ledger.Currency = opts.Currency
 	if g.ledger.SpentDaily == nil {
-		g.ledger.SpentDaily = map[string]float64{}
+		g.ledger.SpentDaily = map[string]int64{}
 	}
 	if g.ledger.SpentMonthly == nil {
-		g.ledger.SpentMonthly = map[string]float64{}
+		g.ledger.SpentMonthly = map[string]int64{}
 	}
 	if g.ledger.Budgets == nil {
 		g.ledger.Budgets = map[string]*namedLedger{}
@@ -142,14 +154,19 @@ func New(opts Options) (*Guard, error) {
 	if err := g.reconcilePendingLocked(); err != nil {
 		return nil, err
 	}
+	if migrated {
+		if err := g.persistLocked(); err != nil {
+			return nil, err
+		}
+	}
 	return g, nil
 }
 
 func newLedger(currency string) ledger {
 	return ledger{
 		Currency:     currency,
-		SpentDaily:   map[string]float64{},
-		SpentMonthly: map[string]float64{},
+		SpentDaily:   map[string]int64{},
+		SpentMonthly: map[string]int64{},
 		Budgets:      map[string]*namedLedger{},
 		Pending:      map[string]*pendingEntry{},
 	}
@@ -158,51 +175,45 @@ func newLedger(currency string) ledger {
 // Reserve holds an upper-bound estimate. It returns false when the estimate
 // would exceed the daily or monthly limit (zero means unlimited).
 func (g *Guard) Reserve(estimate float64) bool {
-	if estimate < 0 {
-		estimate = 0
-	}
+	estimateUnits := toUnits(estimate)
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	now := g.now()
 	day := g.ledger.SpentDaily[now.Format(dayLayout)]
 	month := g.ledger.SpentMonthly[now.Format(monthLayout)]
-	if g.dailyLimit > 0 && day+g.reserved+estimate > g.dailyLimit+epsilon {
+	if g.dailyLimit > 0 && day+g.reserved+estimateUnits > toUnits(g.dailyLimit) {
 		return false
 	}
-	if g.monthlyLimit > 0 && month+g.reserved+estimate > g.monthlyLimit+epsilon {
+	if g.monthlyLimit > 0 && month+g.reserved+estimateUnits > toUnits(g.monthlyLimit) {
 		return false
 	}
-	g.reserved += estimate
+	g.reserved += estimateUnits
 	return true
 }
 
 // Commit releases the reservation and records the actual cost, persisting the
 // ledger atomically when the cost is positive.
 func (g *Guard) Commit(reserved, actual float64) error {
-	if reserved < 0 {
-		reserved = 0
-	}
-	if actual < 0 {
-		actual = 0
-	}
+	reservedUnits := toUnits(reserved)
+	actualUnits := toUnits(actual)
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.reserved -= reserved
-	if g.reserved < epsilon {
+	g.reserved -= reservedUnits
+	if g.reserved < 0 {
 		g.reserved = 0
 	}
-	if actual == 0 {
+	if actualUnits == 0 {
 		return nil
 	}
 	now := g.now()
-	g.ledger.SpentDaily[now.Format(dayLayout)] += actual
-	g.ledger.SpentMonthly[now.Format(monthLayout)] += actual
+	g.ledger.SpentDaily[now.Format(dayLayout)] += actualUnits
+	g.ledger.SpentMonthly[now.Format(monthLayout)] += actualUnits
 	g.ledger.UpdatedAt = now.UTC().Format(time.RFC3339)
 	return g.persistLocked()
 }
 
 func (g *Guard) persistLocked() error {
-	g.ledger.Version = 2
+	g.ledger.Version = ledgerVersion
 	data, err := json.Marshal(g.ledger)
 	if err != nil {
 		return fmt.Errorf("budget: encode ledger: %w", err)
@@ -265,8 +276,8 @@ func (g *Guard) Status() Status {
 		Currency:     g.currency,
 		DailyLimit:   g.dailyLimit,
 		MonthlyLimit: g.monthlyLimit,
-		SpentToday:   g.ledger.SpentDaily[now.Format(dayLayout)],
-		SpentMonth:   g.ledger.SpentMonthly[now.Format(monthLayout)],
-		Reserved:     g.reserved,
+		SpentToday:   fromUnits(g.ledger.SpentDaily[now.Format(dayLayout)]),
+		SpentMonth:   fromUnits(g.ledger.SpentMonthly[now.Format(monthLayout)]),
+		Reserved:     fromUnits(g.reserved),
 	}
 }

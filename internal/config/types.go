@@ -34,10 +34,25 @@ func (c *Config) ProxyFor(p *Provider) string {
 // PoolHealthConfig controls passive cooldown of rate-limited or failing pool
 // candidates. Disabled leaves every candidate eligible on every request.
 type PoolHealthConfig struct {
-	Enabled          *bool `yaml:"enabled"`
-	BaseCooldownSec  int   `yaml:"base_cooldown_sec"`
-	MaxCooldownSec   int   `yaml:"max_cooldown_sec"`
-	EjectOnPaidUsage *bool `yaml:"eject_on_paid_usage"`
+	Enabled                *bool    `yaml:"enabled"`
+	BaseCooldownSec        int      `yaml:"base_cooldown_sec"`
+	MaxCooldownSec         int      `yaml:"max_cooldown_sec"`
+	RateLimitCooldownSec   int      `yaml:"rate_limit_cooldown_sec"`
+	ServerErrorCooldownSec int      `yaml:"server_error_cooldown_sec"`
+	NetworkCooldownSec     int      `yaml:"network_cooldown_sec"`
+	Jitter                 *float64 `yaml:"jitter"`
+	EjectOnPaidUsage       *bool    `yaml:"eject_on_paid_usage"`
+}
+
+// DefaultPoolHealthJitter is the default cooldown jitter fraction (0 disables).
+const DefaultPoolHealthJitter = 0.2
+
+// JitterFraction returns the configured cooldown jitter fraction (0..1).
+func (p PoolHealthConfig) JitterFraction() float64 {
+	if p.Jitter == nil {
+		return DefaultPoolHealthJitter
+	}
+	return *p.Jitter
 }
 
 // IsEnabled reports whether pool candidate cooldown is active; it defaults on.
@@ -103,6 +118,23 @@ type NamedBudgetConfig struct {
 	MonthlyLimit float64 `yaml:"monthly_limit"`
 	HardStop     *bool   `yaml:"hard_stop"`
 	DayBoundary  string  `yaml:"day_boundary"`
+	OnCap        string  `yaml:"on_cap"`
+	DowngradeTo  string  `yaml:"downgrade_to"`
+}
+
+// Named budget overflow modes.
+const (
+	BudgetOnCapBlock     = "block"
+	BudgetOnCapDowngrade = "downgrade"
+	BudgetOnCapWarn      = "warn"
+)
+
+// OnCapMode returns the configured overflow mode; block is the fail-closed default.
+func (b NamedBudgetConfig) OnCapMode() string {
+	if b.OnCap == "" {
+		return BudgetOnCapBlock
+	}
+	return b.OnCap
 }
 
 // HardStopEnabled reports whether the budget refuses requests at its cap; it defaults on.

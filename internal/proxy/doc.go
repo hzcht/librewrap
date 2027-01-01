@@ -12,12 +12,15 @@
 // enforcement or a named budget and are denied with 402 before any upstream call.
 // Ladder aliases try ordered tiers before the first client byte, escalate only on
 // configured technical/exhaustion reasons, never include explicit_only tiers, and
-// stop with 402 budget_exhausted on budget denial.
+// stop with 402 budget_exhausted on budget denial unless the bound named budget
+// sets on_cap: downgrade or warn.
 // REQ-PROXY-004: budget is reserved from an upper-bound estimate and committed
 // with actual usage (or a char-based estimate) after the response. Named-budget
-// reservations are durable ledger v2 pending entries (fsync + atomic rename,
-// fail-closed); MarkFirstByte lets startup reconciliation commit the estimate
-// after a crash.
+// reservations are durable ledger v3 (int64 1/10000 units) pending entries
+// (fsync + atomic rename, fail-closed); MarkFirstByte lets startup reconciliation
+// commit the estimate after a crash. on_cap: downgrade re-dispatches to
+// downgrade_to with X-Librewrap-Downgraded-From/To; on_cap: warn allows the
+// request with X-Warning.
 // REQ-PROXY-005: pool candidates cool down after 429/5xx, capability 4xx or
 // pre-first-byte failures with reason classes (rate_limited, timeout,
 // capability, upstream_error); provider quota exhaustion opens a provider-wide
@@ -26,8 +29,8 @@
 // billing errors (insufficient_credits/balance) open a billing_blocked cooldown
 // capped by max_cooldown_sec. Expired cooldowns clear their stale reason.
 // REQ-PROXY-006: chat responses carry X-Request-ID and X-Librewrap-* headers
-// (TTFT, tier, escalation reason, next reset, budget remaining, budget warning at
-// warn_at), every early exit
+// (TTFT, tier, escalation reason, downgrade from/to, next reset, budget remaining,
+// budget warning at warn_at, X-Warning for on_cap: warn), every early exit
 // is logged and recorded, every failed
 // attempt emits a structured attempt failed event, and request logs carry a
 // single request_id plus last_error_class/last_upstream_status on failure.

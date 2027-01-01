@@ -249,7 +249,11 @@ Tool calling и лимиты контекста зависят от скачан
   `budget_guard.warn_at` (по умолчанию 0.8; 0 отключает) добавляет
   `X-Librewrap-Budget-Warning`, gauge в `/metrics`, предупреждения `doctor` и
   метку `WARN` в `quotas`, когда траты+резерв достигают порога; мягкое
-  предупреждение запросы не блокирует.
+  предупреждение запросы не блокирует. У именованных бюджетов есть `on_cap: block`
+  (по умолчанию), `downgrade` с `downgrade_to: <alias>` (перевод на более дешёвый
+  не-`explicit_only` алиас, заголовки `X-Librewrap-Downgraded-From/To`) или `warn`
+  (запрос проходит с `X-Warning`). Ledger v3 хранит int64 в единицах 1/10000
+  валюты и мигрирует v2-float ledger при загрузке.
 - **Платные тиры только явно.** Бесплатные пулы не принимают платные модели,
   если алиас не привязан к именованному бюджету; платным direct-алиасам нужен
   `budget_guard_enforced` или именованный бюджет. `premium` помечен `explicit_only`
@@ -258,13 +262,23 @@ Tool calling и лимиты контекста зависят от скачан
   исчерпанный пул, нехватка возможностей или контекста переводят на следующий
   тир без траты бесплатной квоты (причины ограничены `escalate_on`); клиентские
   4xx не эскалируют; отказ бюджета возвращает 402 `budget_exhausted` и
-  останавливает запрос. Привязка сессии переходит на тир эскалации на время TTL
-  при `restick_after_escalation: true`.
+  останавливает запрос, если у бюджета не задано `on_cap: downgrade` или `warn`.
+  Привязка сессии переходит на тир эскалации на время TTL при
+  `restick_after_escalation: true`.
 - **Выбор и квоты.** `balanced` внутри приоритета сортирует по доле остатка
   квоты, затем по числу попыток за UTC-сутки; `latency` — по наблюдаемому
-  среднему TTFT провайдера; проактивные лимиты RPM/RPD; разбор `Retry-After` и
-  reset-маркеров; cooldown провайдера при квоте или 401/403. Пассивные заголовки
-  `X-RateLimit-Remaining/Reset` успешных ответов видны в `/stats.provider_usage`.
+  среднему TTFT провайдера; `cost` — по входной цене каталога (неизвестные цены
+  в конце; бесплатные пулы сравниваются по остатку квоты/нагрузке). Cooldown
+  первого отказа по классам (429 15с, 5xx 60с, сеть/таймаут 90с) удваивается при
+  повторах, ограничен `max_cooldown_sec` и получает нисходящий jitter
+  (`pool_health.jitter`, по умолчанию 0.2). Проактивные лимиты RPM/RPD
+  пропускают перегруженных кандидатов; `Retry-After`/reset-маркеры и cooldown
+  провайдера при квоте или 401/403 видны в `/stats.provider_usage`.
+- **Оценка токенов и приватность.** Предварительная оценка входа использует
+  формулу фрейминга сообщений LLM0 `sum(len(role) + len(content) + 4) / 4` с
+  запасным вариантом по сырому телу. Схемы state, ledger и recent-запросов
+  проверяются reflection-тестами на отсутствие полей, способных хранить тело:
+  приватность подтверждается тестами схемы, а не обещанием.
 - **Failover.** Только до первого значимого чанка SSE `data:` и до записи
   клиенту, в пределах `failover_deadline_sec` (45 с). Необязательный `max_ttft_sec`
   у алиаса или записи пула переопределяет ожидание первого токена и не зависит
@@ -306,7 +320,8 @@ Tool calling и лимиты контекста зависят от скачан
 `X-Librewrap-Provider`, `X-Librewrap-Model`, `X-Librewrap-Attempts`,
 `X-Librewrap-Cost`, `X-Librewrap-TTFT-Ms`, `X-Librewrap-Tier`,
 `X-Librewrap-Escalated`/`X-Librewrap-Escalation-Reason`,
-`X-Librewrap-Next-Reset`, `X-Librewrap-Budget-Remaining` (платные тиры) и
+`X-Librewrap-Next-Reset`, `X-Librewrap-Downgraded-From`/`X-Librewrap-Downgraded-To`,
+`X-Librewrap-Budget-Remaining` (платные тиры), `X-Warning` (on_cap warn) и
 `X-Librewrap-Budget-Warning` (на/выше `warn_at`).
 
 ## Честные ограничения

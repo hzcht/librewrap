@@ -103,14 +103,7 @@ func decodeChatRequest(w http.ResponseWriter, r *http.Request, logger *slog.Logg
 	return rawBody, req, true
 }
 
-func (s *Server) planChat(st *serverState, w http.ResponseWriter, r *http.Request, req map[string]any, rawBody []byte, logger *slog.Logger, start time.Time, requestID string) (chatPlan, bool) {
-	modelName, _ := req["model"].(string)
-	alias, ok := st.cfg.Aliases[modelName]
-	if !ok || alias == nil {
-		writeAPIError(w, http.StatusNotFound, "invalid_request_error", "model_not_found", fmt.Sprintf("model %q is not configured", modelName))
-		s.preflightFail(logger, start, requestID, modelName, "model_not_found", http.StatusNotFound, candidate{}, 0)
-		return chatPlan{}, false
-	}
+func (s *Server) planChat(st *serverState, w http.ResponseWriter, r *http.Request, req map[string]any, rawBody []byte, logger *slog.Logger, start time.Time, requestID, modelName string, alias *config.Alias) (chatPlan, string, bool) {
 	stream, _ := req["stream"].(bool)
 	sessionKey, source := s.stickySessionKey(alias, r, req)
 	s.stats.recordStickySource(source)
@@ -131,19 +124,19 @@ func (s *Server) planChat(st *serverState, w http.ResponseWriter, r *http.Reques
 		}
 		res := writeExhausted(w, modelName, cooling.saw429, fail, 0)
 		s.preflightFail(logger, start, requestID, modelName, res.errorCode, res.status, candidate{}, 0)
-		return chatPlan{}, false
+		return chatPlan{}, "", false
 	}
 	if len(cands) == 0 {
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "no_candidates", "no upstream candidates configured")
 		s.preflightFail(logger, start, requestID, modelName, "no_candidates", http.StatusInternalServerError, candidate{}, 0)
-		return chatPlan{}, false
+		return chatPlan{}, "", false
 	}
 	cands, capErr := filterByCapabilities(st.cfg, alias, cands, req, rawBody)
 	if capErr != "" {
 		msg := fmt.Sprintf("model %q cannot serve this request: %s", modelName, capErr)
 		writeAPIError(w, http.StatusBadRequest, "invalid_request_error", capErr, msg)
 		s.preflightFail(logger, start, requestID, modelName, capErr, http.StatusBadRequest, candidate{}, 0)
-		return chatPlan{}, false
+		return chatPlan{}, "", false
 	}
 	w.Header().Set("X-Librewrap-Tier", tierLabel(alias))
 	plan := chatPlan{
@@ -152,30 +145,47 @@ func (s *Server) planChat(st *serverState, w http.ResponseWriter, r *http.Reques
 		stream:        stream,
 		sessionKey:    sessionKey,
 		candidates:    cands,
-		inputEstimate: estimateInputTokens(rawBody),
+		inputEstimate: estimateInputTokensFor(req, rawBody),
 		maxOutput:     requestMaxOutputTokens(req, st.cfg.BudgetGuard.AssumedMaxOutputTokens),
 	}
-	reserved, budgetName, ok := s.reserveBudget(st, w, alias, cands, plan.inputEstimate, req, requestID)
-	if !ok {
+	res := s.reserveBudget(st, w, alias, cands, plan.inputEstimate, req, requestID)
+	if res.downgradeTo != "" {
+		return chatPlan{}, res.downgradeTo, false
+	}
+	if !res.ok {
 		lim := st.cfg.BudgetGuard.OnLimitExceeded
 		code := "payment_required"
 		if alias.Budget != "" {
 			code = "budget_exhausted"
 		}
 		s.preflightFail(logger, start, requestID, modelName, code, lim.HTTPStatus, candidate{}, 0)
-		return chatPlan{}, false
+		return chatPlan{}, "", false
 	}
-	plan.reserved = reserved
-	plan.budget = budgetName
+	plan.reserved = res.reserved
+	plan.budget = res.budget
 	plan.req = req
-	return plan, true
+	return plan, "", true
 }
 
-func (s *Server) reserveBudget(st *serverState, w http.ResponseWriter, alias *config.Alias, cands []candidate, inputEstimate int, req map[string]any, requestID string) (float64, string, bool) {
+type reserveResult struct {
+	reserved    float64
+	budget      string
+	ok          bool
+	downgradeTo string
+}
+
+func (s *Server) reserveBudget(st *serverState, w http.ResponseWriter, alias *config.Alias, cands []candidate, inputEstimate int, req map[string]any, requestID string) reserveResult {
 	if alias.Budget != "" {
 		est := reserveEstimate(st, alias, cands, inputEstimate, req)
 		if est <= 0 {
-			return 0, alias.Budget, true
+			return reserveResult{budget: alias.Budget, ok: true}
+		}
+		bcfg := st.cfg.BudgetGuard.Budgets[alias.Budget]
+		onCap := config.BudgetOnCapBlock
+		downgradeTo := ""
+		if bcfg != nil {
+			onCap = bcfg.OnCapMode()
+			downgradeTo = bcfg.DowngradeTo
 		}
 		ok, err := s.guard.ReserveNamed(alias.Budget, requestID, est)
 		if err != nil {
@@ -183,34 +193,54 @@ func (s *Server) reserveBudget(st *serverState, w http.ResponseWriter, alias *co
 		}
 		s.setBudgetWarningHeader(w, alias.Budget)
 		if !ok {
-			lim := st.cfg.BudgetGuard.OnLimitExceeded
-			msg := fmt.Sprintf("Budget %q: daily/monthly limit reached. Switch to a lower tier or wait for reset.", alias.Budget)
-			if lim.Message != "" && !strings.Contains(lim.Message, "Budget Guard") {
-				msg = lim.Message
+			if err == nil {
+				switch onCap {
+				case config.BudgetOnCapWarn:
+					s.setBudgetOverflowWarning(w, alias.Budget)
+					return reserveResult{budget: alias.Budget, ok: true}
+				case config.BudgetOnCapDowngrade:
+					if downgradeTo != "" {
+						return reserveResult{budget: alias.Budget, downgradeTo: downgradeTo}
+					}
+				}
 			}
-			writeAPIError(w, lim.HTTPStatus, lim.ErrorType, "budget_exhausted", msg)
-			return 0, alias.Budget, false
+			s.writeNamedBudgetDenied(w, st, alias.Budget)
+			return reserveResult{budget: alias.Budget}
+		}
+		if onCap == config.BudgetOnCapWarn {
+			if rem, limited := s.guard.RemainingNamed(alias.Budget); limited && rem <= 0 {
+				s.setBudgetOverflowWarning(w, alias.Budget)
+			}
 		}
 		if rem, limited := s.guard.RemainingNamed(alias.Budget); limited {
 			w.Header().Set("X-Librewrap-Budget-Remaining", strconv.FormatFloat(rem, 'f', 2, 64))
 		}
-		return est, alias.Budget, true
+		return reserveResult{reserved: est, budget: alias.Budget, ok: true}
 	}
 	if !alias.BudgetGuardEnforced {
-		return 0, "", true
+		return reserveResult{ok: true}
 	}
 	est := reserveEstimate(st, alias, cands, inputEstimate, req)
 	if est <= 0 {
-		return 0, "", true
+		return reserveResult{ok: true}
 	}
 	allowed := s.guard.Reserve(est)
 	s.setBudgetWarningHeader(w, "")
 	if !allowed {
 		lim := st.cfg.BudgetGuard.OnLimitExceeded
 		writeAPIError(w, lim.HTTPStatus, lim.ErrorType, "payment_required", lim.Message)
-		return 0, "", false
+		return reserveResult{}
 	}
-	return est, "", true
+	return reserveResult{reserved: est, ok: true}
+}
+
+func (s *Server) writeNamedBudgetDenied(w http.ResponseWriter, st *serverState, budgetName string) {
+	lim := st.cfg.BudgetGuard.OnLimitExceeded
+	msg := fmt.Sprintf("Budget %q: daily/monthly limit reached. Switch to a lower tier or wait for reset.", budgetName)
+	if lim.Message != "" && !strings.Contains(lim.Message, "Budget Guard") {
+		msg = lim.Message
+	}
+	writeAPIError(w, lim.HTTPStatus, lim.ErrorType, "budget_exhausted", msg)
 }
 
 func reserveEstimate(st *serverState, alias *config.Alias, cands []candidate, inputEstimate int, req map[string]any) float64 {
