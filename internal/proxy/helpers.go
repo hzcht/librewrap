@@ -176,7 +176,8 @@ type sseOutputChunk struct {
 			ReasoningContent string `json:"reasoning_content"`
 			Refusal          string `json:"refusal"`
 			ToolCalls        []struct {
-				Index    *int `json:"index"`
+				Index    *int   `json:"index"`
+				ID       string `json:"id"`
 				Function struct {
 					Name      string `json:"name"`
 					Arguments string `json:"arguments"`

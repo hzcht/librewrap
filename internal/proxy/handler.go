@@ -40,6 +40,7 @@ type requestLog struct {
 	errorCode          string
 	ttftMS             int64
 	badToolJSON        int
+	badToolDelta       int
 	route              string
 	streamBreak        bool
 	streamBreakCause   string
@@ -300,6 +301,13 @@ func (s *Server) finishChat(st *serverState, logger *slog.Logger, start time.Tim
 	if res.badToolCalls > 0 {
 		s.stats.recordBadToolJSON(plan.aliasName, res.chosen.provider, res.badToolCalls)
 	}
+	if res.badToolDeltas > 0 {
+		s.stats.recordBadToolDelta(plan.aliasName, res.chosen.provider, res.badToolDeltas)
+		logger.Warn("streamed tool call delta missing id or name",
+			"request_id", requestID, "alias", plan.aliasName,
+			"provider", res.chosen.provider, "model", res.chosen.model,
+			"bad_tool_delta", res.badToolDeltas)
+	}
 	if res.quota {
 		s.stats.recordQuotaExhausted(res.chosen.provider)
 	}
@@ -311,7 +319,7 @@ func (s *Server) finishChat(st *serverState, logger *slog.Logger, start time.Tim
 		requestID: requestID, alias: plan.aliasName, stream: plan.stream,
 		attempts: res.attempts, chosen: res.chosen,
 		promptTokens: &promptToks, completionTokens: &completionToks, cost: actual, status: res.status,
-		ttftMS: res.ttftMS, badToolJSON: res.badToolCalls, route: res.route,
+		ttftMS: res.ttftMS, badToolJSON: res.badToolCalls, badToolDelta: res.badToolDeltas, route: res.route,
 		streamBreak: res.streamBreak, streamBreakCause: res.streamBreakCause,
 		lastErrorClass: res.lastErrorClass, lastUpstreamStatus: res.lastUpstreamStatus,
 	})
@@ -328,7 +336,7 @@ func (s *Server) recordOutcome(st *serverState, start time.Time, requestID strin
 		PromptTokens: int64(promptToks), CompletionTokens: int64(completionToks),
 		CachedPromptTokens: int64(res.usage.cachedPromptTokens()),
 		Cost:               cost, Route: res.route, StreamBreak: res.streamBreak,
-		StreamBreakCause: res.streamBreakCause,
+		StreamBreakCause: res.streamBreakCause, BadToolDelta: res.badToolDeltas,
 	})
 }
 
@@ -390,6 +398,9 @@ func (s *Server) logRequest(st *serverState, logger *slog.Logger, start time.Tim
 	}
 	if entry.badToolJSON > 0 {
 		attrs = append(attrs, "bad_tool_json", entry.badToolJSON)
+	}
+	if entry.badToolDelta > 0 {
+		attrs = append(attrs, "bad_tool_delta", entry.badToolDelta)
 	}
 	if entry.streamBreak {
 		attrs = append(attrs, "stream_break", true)

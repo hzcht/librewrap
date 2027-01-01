@@ -3,6 +3,23 @@
 Notable changes to librewrap. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions track `buildVersion` in `cmd/librewrap/main.go`.
 
+## [0.9.3] - 2027-01-01
+
+### Added
+
+- Passive `bad_tool_delta` detection for streamed tool-call deltas that omit
+  `id` or `function.name` on first appearance; counted per alias/provider and
+  globally in `/stats` and `/metrics` (`librewrap_bad_tool_delta_total`) with a
+  structured warning log, without modifying or delaying the relayed stream.
+- Codecov upload step in CI for `coverage.out` (Ubuntu job, non-blocking on
+  external upload failure).
+
+### Fixed
+
+- Restored `go 1.27.5` directive in `go.mod`; Go 1.26.1 with toolchain 1.27.5
+  broke `govulncheck` on Go 1.27.5 standard library sources.
+- Restored green CI on Linux and Windows; release v0.9.2 goreleaser remained green.
+
 ## [0.9.2] - 2026-12-30
 
 ### Added

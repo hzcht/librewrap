@@ -37,6 +37,8 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	p.sample("librewrap_unexpected_cost_total", labelSet("currency", currency), unexpected.TotalValue)
 	p.header("librewrap_bad_tool_json_total", "Bad tool-call JSON validations.", "counter")
 	p.sample("librewrap_bad_tool_json_total", "", float64(badTool))
+	p.header("librewrap_bad_tool_delta_total", "Streamed tool-call deltas missing id or function name on first appearance.", "counter")
+	p.sample("librewrap_bad_tool_delta_total", "", float64(extras.BadToolDeltaTotal))
 	p.header("librewrap_quota_exhausted_total", "Provider quota exhaustion events.", "counter")
 	p.sample("librewrap_quota_exhausted_total", "", float64(quotaExhausted))
 	p.header("librewrap_stream_breaks_total", "Streams that ended with an error after the first byte, by cause.", "counter")
@@ -162,6 +164,7 @@ func writeCounterMetrics(p *promWriter, prefix, labelName string, m map[string]c
 		{"_ttft_seconds_sum", "Sum of time-to-first-token in seconds.", func(c counters) float64 { return float64(c.TTFTSumMS) / 1000 }, false},
 		{"_ttft_seconds_count", "Count of requests with time-to-first-token.", func(c counters) float64 { return float64(c.TTFTCount) }, false},
 		{"_bad_tool_json_total", "Bad tool-call JSON validations.", func(c counters) float64 { return float64(c.BadToolJSON) }, false},
+		{"_bad_tool_delta_total", "Streamed tool-call deltas missing id or name.", func(c counters) float64 { return float64(c.BadToolDelta) }, false},
 		{"_unexpected_cost_total", "Unexpected cost reports on zero-cost pool models.", func(c counters) float64 { return float64(c.UnexpectedCost) }, false},
 		{"_quota_exhausted_total", "Provider quota exhaustion events.", func(c counters) float64 { return float64(c.QuotaExhausted) }, false},
 		{"_stream_breaks_total", "Streams that ended with a non-client error after the first byte.", func(c counters) float64 { return float64(c.StreamBreaks) }, false},

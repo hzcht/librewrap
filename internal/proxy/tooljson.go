@@ -40,9 +40,11 @@ func badToolCallsInJSON(data []byte) int {
 // toolAccumulator assembles streamed tool_call argument deltas in memory to
 // detect malformed JSON after the stream ends, without delaying any chunk.
 type toolAccumulator struct {
-	parts      map[int]*strings.Builder
-	totalBytes int
-	truncated  bool
+	parts         map[int]*strings.Builder
+	totalBytes    int
+	truncated     bool
+	seenIndex     map[int]bool
+	missingIDName int
 }
 
 func (a *toolAccumulator) observe(line []byte) {
@@ -63,12 +65,21 @@ func (a *toolAccumulator) observe(line []byte) {
 	}
 	for _, choice := range chunk.Choices {
 		for i, tc := range choice.Delta.ToolCalls {
-			if tc.Function.Arguments == "" {
-				continue
-			}
 			idx := i
 			if tc.Index != nil {
 				idx = *tc.Index
+			}
+			if a.seenIndex == nil {
+				a.seenIndex = map[int]bool{}
+			}
+			if !a.seenIndex[idx] {
+				a.seenIndex[idx] = true
+				if tc.ID == "" || tc.Function.Name == "" {
+					a.missingIDName++
+				}
+			}
+			if tc.Function.Arguments == "" {
+				continue
 			}
 			if a.parts == nil {
 				a.parts = map[int]*strings.Builder{}
@@ -87,6 +98,12 @@ func (a *toolAccumulator) observe(line []byte) {
 			_, _ = b.WriteString(tc.Function.Arguments)
 		}
 	}
+}
+
+// missingIDNameCount counts tool call indexes whose first streamed delta
+// lacked an id or function name, which breaks strict OpenAI clients.
+func (a *toolAccumulator) missingIDNameCount() int {
+	return a.missingIDName
 }
 
 // invalidCount returns 0 if accumulation was capped, to avoid false positives.

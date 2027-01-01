@@ -36,6 +36,7 @@ type attemptResult struct {
 	errorCode          string
 	ttftMS             int64
 	badToolCalls       int
+	badToolDeltas      int
 	quota              bool
 	route              string
 	streamBreak        bool
@@ -76,6 +77,7 @@ type candidateOutcome struct {
 	outputChars   int
 	ttftMS        int64
 	badToolCalls  int
+	badToolDeltas int
 	clientAbort   bool
 	rateRemaining string
 	rateReset     string
@@ -205,7 +207,7 @@ func (s *Server) attemptCandidatesOpt(st *serverState, ctx context.Context, w ht
 				success: true, status: http.StatusOK, chosen: cand, attempts: attempts,
 				stream: stream, usage: out.usage, relayedBytes: out.relayedBytes,
 				outputChars: out.outputChars, err: out.err, ttftMS: out.ttftMS,
-				badToolCalls: out.badToolCalls, route: route,
+				badToolCalls: out.badToolCalls, badToolDeltas: out.badToolDeltas, route: route,
 				streamBreak: streamBreak, streamBreakCause: breakCause, lastErrorClass: breakClass,
 			}
 		case outcomeRetryable:
@@ -587,7 +589,7 @@ func (s *Server) runCandidate(st *serverState, ctx context.Context, w http.Respo
 		return candidateOutcome{
 			kind: outcomeSuccess, status: http.StatusOK, usage: so.usage,
 			relayedBytes: so.relayedBytes, outputChars: so.outputChars, err: so.err,
-			ttftMS: so.ttftMS, badToolCalls: so.badToolCalls, clientAbort: so.clientAbort,
+			ttftMS: so.ttftMS, badToolCalls: so.badToolCalls, badToolDeltas: so.badToolDeltas, clientAbort: so.clientAbort,
 			rateRemaining: resp.Header.Get("X-RateLimit-Remaining"),
 			rateReset:     resp.Header.Get("X-RateLimit-Reset"),
 		}
@@ -701,8 +703,15 @@ type streamOutcome struct {
 	outputChars     int
 	ttftMS          int64
 	badToolCalls    int
+	badToolDeltas   int
 	clientAbort     bool
 	err             error
+}
+
+func (p *ssePump) finish() streamOutcome {
+	p.out.badToolCalls = p.tools.invalidCount()
+	p.out.badToolDeltas = p.tools.missingIDNameCount()
+	return p.out
 }
 
 type firstLineRead struct {
@@ -777,8 +786,7 @@ func (s *Server) relayStream(ctx context.Context, w http.ResponseWriter, resp *h
 	}
 	pump.writeHeader()
 	if !pump.writeLine(fr.pre) || !pump.writeLine(fr.line) {
-		pump.out.badToolCalls = pump.tools.invalidCount()
-		return pump.out
+		return pump.finish()
 	}
 	// Read subsequent SSE lines in a goroutine so each chunk can be guarded by
 	// the stream idle timeout without imposing a total stream deadline.
@@ -807,13 +815,11 @@ func (s *Server) relayStream(ctx context.Context, w http.ResponseWriter, resp *h
 			pump.out.err = ctx.Err()
 			pump.out.clientAbort = true
 			closeBody(resp.Body)
-			pump.out.badToolCalls = pump.tools.invalidCount()
-			return pump.out
+			return pump.finish()
 		case <-idle.C:
 			pump.out.err = fmt.Errorf("upstream stream idle timeout after %s", idleTimeout)
 			closeBody(resp.Body)
-			pump.out.badToolCalls = pump.tools.invalidCount()
-			return pump.out
+			return pump.finish()
 		case lr := <-lines:
 			if !idle.Stop() {
 				select {
@@ -822,15 +828,13 @@ func (s *Server) relayStream(ctx context.Context, w http.ResponseWriter, resp *h
 				}
 			}
 			if len(lr.line) > 0 && !pump.writeLine(lr.line) {
-				pump.out.badToolCalls = pump.tools.invalidCount()
-				return pump.out
+				return pump.finish()
 			}
 			if lr.err != nil {
 				if lr.err != io.EOF {
 					pump.out.err = lr.err
 				}
-				pump.out.badToolCalls = pump.tools.invalidCount()
-				return pump.out
+				return pump.finish()
 			}
 			idle.Reset(idleTimeout)
 		}

@@ -29,6 +29,7 @@ type counters struct {
 	TTFTSumMS          int64   `json:"ttft_ms_sum"`
 	TTFTCount          int64   `json:"ttft_count"`
 	BadToolJSON        int64   `json:"bad_tool_json"`
+	BadToolDelta       int64   `json:"bad_tool_delta"`
 	UnexpectedCost     int64   `json:"unexpected_cost"`
 	QuotaExhausted     int64   `json:"quota_exhausted"`
 	StreamBreaks       int64   `json:"stream_breaks"`
@@ -53,6 +54,7 @@ type recentRequest struct {
 	Route              string  `json:"route"`
 	StreamBreak        bool    `json:"stream_break,omitempty"`
 	StreamBreakCause   string  `json:"stream_break_cause,omitempty"`
+	BadToolDelta       int     `json:"bad_tool_delta,omitempty"`
 }
 
 type unexpectedCostStats struct {
@@ -78,6 +80,7 @@ type statsTracker struct {
 	recentLen  int
 
 	badToolJSONTotal        int64
+	badToolDeltaTotal       int64
 	unexpectedCost          unexpectedCostStats
 	quotaExhaustedTotal     int64
 	streamBreaksTotal       int64
@@ -98,6 +101,7 @@ type statsExtras struct {
 	LastReloadAt            time.Time
 	ClientCancelsTotal      int64
 	CachedPromptTokensTotal int64
+	BadToolDeltaTotal       int64
 }
 
 type reloadSummary struct {
@@ -235,6 +239,17 @@ func (t *statsTracker) recordBadToolJSON(alias, provider string, count int) {
 	t.badToolJSONTotal += int64(count)
 }
 
+func (t *statsTracker) recordBadToolDelta(alias, provider string, count int) {
+	if count <= 0 {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.aliasCounterLocked(alias).BadToolDelta += int64(count)
+	t.providerCounterLocked(provider).BadToolDelta += int64(count)
+	t.badToolDeltaTotal += int64(count)
+}
+
 func (t *statsTracker) recordUnexpectedCost(alias, provider string, amount float64) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -335,6 +350,7 @@ func (t *statsTracker) snapshotExtras() statsExtras {
 		LastReloadAt:            t.lastReloadAt,
 		ClientCancelsTotal:      t.clientCancelsTotal,
 		CachedPromptTokensTotal: t.cachedPromptTokensTotal,
+		BadToolDeltaTotal:       t.badToolDeltaTotal,
 	}
 }
 
@@ -381,6 +397,7 @@ type statsResponse struct {
 	RecentRequests          []recentRequest                 `json:"recent_requests"`
 	UnexpectedCost          unexpectedCostStats             `json:"unexpected_cost"`
 	BadToolJSONTotal        int64                           `json:"bad_tool_json_total"`
+	BadToolDeltaTotal       int64                           `json:"bad_tool_delta_total"`
 	QuotaExhaustedTotal     int64                           `json:"quota_exhausted_total"`
 	StreamBreaksTotal       int64                           `json:"stream_breaks_total"`
 	ProviderKeys            map[string]keyPoolInfo          `json:"provider_keys,omitempty"`
@@ -419,6 +436,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		RecentRequests:          recent,
 		UnexpectedCost:          unexpected,
 		BadToolJSONTotal:        badTool,
+		BadToolDeltaTotal:       extras.BadToolDeltaTotal,
 		QuotaExhaustedTotal:     quota,
 		StreamBreaksTotal:       streamBreaks,
 		ProviderKeys:            keys,

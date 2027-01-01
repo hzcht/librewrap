@@ -151,7 +151,9 @@ cmd/librewrap  ──►  internal/proxy  ──►  internal/config
    reconciliation commits the estimate instead of releasing it. Update the sticky pin with lineage,
    detect `unexpected_cost` (`usage.cost > 0` on pool candidates → warn, counter,
    optional ejection cooldown), count `bad_tool_json` (validated after forwarding,
-   capped at 1 MiB accumulator), and log one line with request metadata + route label.
+   capped at 1 MiB accumulator) and `bad_tool_delta` (streamed tool_call deltas
+   missing id/name on first appearance), and log one line with request metadata +
+   route label.
    Bodies and keys are never logged.
 9. On exhaustion, return 429 `free_pool_exhausted` if any 429/quota was seen or the
    last failure was 429 (Retry-After forwarded/derived), otherwise 502
@@ -228,14 +230,14 @@ Assembled per request: `uptime_sec`, `version`, `started_at`, `config_loaded_at`
 `budget` from `Guard.Status()`, `named_budgets` (per named budget spend, limits and
 reservations), comparable alias/provider counters (`requests`,
 `errors`, `attempts`, tokens, `cached_prompt_tokens`, cost, `rate_limits`, TTFT
-sums/count, `bad_tool_json`, `unexpected_cost`, `quota_exhausted`, `stream_breaks`,
-`client_cancels`), sorted cooldowns (including `reason` and `cooling_until`),
+sums/count, `bad_tool_json`, `bad_tool_delta`, `unexpected_cost`, `quota_exhausted`,
+`stream_breaks`, `client_cancels`), sorted cooldowns (including `reason` and `cooling_until`),
 `provider_cooldowns` (active provider-wide quota/key-invalid cooldowns),
 `provider_usage` (proactive quota limits/usage/reset countdowns plus passive
 `rate_limit_remaining`/`rate_limit_reset` hints), newest-first 50-entry
 `recent_requests` ring (no bodies/keys, includes `stream_break` and
 `stream_break_cause`), `unexpected_cost` totals, `bad_tool_json_total`,
-`quota_exhausted_total`, `stream_breaks_total` (non-client breaks),
+`bad_tool_delta_total`, `quota_exhausted_total`, `stream_breaks_total` (non-client breaks),
 `stream_breaks_by_cause`, `client_cancels_total`, `cached_prompt_tokens_total`,
 `sticky_source_counts`, `config_reloads`/`last_reload`, `provider_top1`/
 `provider_top1_share` and `provider_keys` (total/cooling counts only). Access is
