@@ -94,32 +94,41 @@ exhausted the response is an honest 429 with `Retry-After`/`X-Librewrap-Next-Res
 when a reset time is known; a tier whose budget cap is reached stops the ladder
 with 402 `budget_exhausted`.
 
-## Field report - 3 days of real OpenCode traffic (Dec 27-30, 2026)
+## Field report - 6 days of real OpenCode traffic (Dec 27, 2026 - Jan 2, 2027)
 
-1319 completed requests through the proxy, 21 providers configured, 8 carrying
-load. No paid escalation was needed.
+2,444 completed requests through the proxy, 21 providers configured, 13
+carrying load. The first three days were free-only (98.0%, 0.069 RUB); after
+the free pools ran dry, the explicit cheap ladder took over.
 
 | Metric | Value |
 |---|---|
-| Success rate | **98.0%** (1293 × 200) |
-| Rescued by pre-first-byte failover | **39 requests** (up to 14 attempts) |
-| Prompt tokens served on free tiers | **142.2M** (~110k per request, 120.3:1 input:output) |
-| Actual spend | **0.069 RUB** · unexpected_cost: 0 · silent paid fallback: 0 |
-| Equivalent spend at deepseek-v4-flash pricing | ~5,130 RUB |
-| Equivalent spend at deepseek-v4-pro pricing | ~22,340 RUB |
-| Real upstream stream breaks (after first byte) | **12 / 1319 = 0.9%** |
-| Client-initiated cancellations | 165 (normal OpenCode stop behavior, not failures) |
-| Broken tool-call JSON | **1** |
-| TTFT p50 / p95 | 1.77s / 6.41s |
+| Success rate | **97.8%** (2,390 × 200) |
+| Rescued by pre-first-byte failover | **65 requests** (up to 14 attempts) |
+| Prompt tokens served on free tiers | **253.7M** (~110.7k per request, 178.5:1 input:output) |
+| Paid cheap escalation | 160 requests, 11.0M prompt + 67k completion tokens |
+| Actual spend | **47.70 RUB** (0.069 RUB first 3 days, 47.63 RUB after free pools dried) · unexpected_cost: 0 · silent paid fallback: 0 |
+| Equivalent spend at deepseek-v4-flash pricing | ~9,330 RUB |
+| Equivalent spend at deepseek-v4-pro pricing | ~41,500 RUB |
+| Real upstream stream breaks (after first byte) | **12 / 2,444 = 0.5%** (0 in v0.9.3 process) |
+| Client-initiated cancellations | 330 in the log; 74 in v0.9.3 (normal OpenCode stop behavior, not failures) |
+| Broken tool-call JSON / delta | 1 historic; **0 / 0** in v0.9.3 |
+| TTFT p50 / p95 | 1.43s / 5.53s (v0.9.3: 1.30s / 8.61s) |
 
-Two generous providers carried most of the load in the current process (kilo
-76.8%, requesty 10.0%); the ladder (free → capped cheap → explicit premium)
-exists as insurance for when they dry up — it never had to fire. Budget Guard
-integrity was confirmed in production: zero unexpected cost, zero silent spend.
+The v0.9.3 process (20.9 h, 311 requests, 284 × 200 = 91.3%) shows the new
+reality: free pools mostly exhausted (`kilo` 0/8, `tokenharbor` 0/19, `anyapi`
+0/14, `openrouter` 0/6), so `redmadrouter/qwen3.7-flash` carried 159 successes
+(56.0%) for 47.68 RUB with 18 × 429, 5 × 502 and 4 × 402 `budget_exhausted`
+from the 30 RUB cheap daily cap. Budget Guard stayed fail-closed (0
+unexpected cost, 4 reservation-based 402s before actual cap), 20.9M prompt
+tokens (83.2%) were cache hits, and 74 client cancels were normal OpenCode
+stops against 0 real stream breaks. Conclusion: free-tier capacity is now the
+limiting factor; warm reserves and an explicit capped cheap ladder matter more
+than extra retry logic.
 
-*Numbers from structured JSON logs; no prompts or keys were logged. Current
-process: 750/753 requests succeeded. Details:
-[`docs/FIELD_REPORT_2026-12.md`](docs/FIELD_REPORT_2026-12.md).*
+*Numbers from structured JSON logs and live `/stats`/`/metrics`; no prompts or
+keys were logged. Details:
+[`docs/FIELD_REPORT_2027-01.md`](docs/FIELD_REPORT_2027-01.md) (cumulative) and
+[`docs/FIELD_REPORT_2026-12.md`](docs/FIELD_REPORT_2026-12.md) (first 3 days).*
 
 ## Releases
 
@@ -362,7 +371,8 @@ re-pins the session on the next success. Response headers include `X-Request-ID`
 - [`docs/FREE_MODELS.md`](docs/FREE_MODELS.md) — verified providers, guards, prices
 - [`docs/providers.json`](docs/providers.json) — machine-readable dated/sourced provider feed
 - [`docs/TASKS.yaml`](docs/TASKS.yaml) — roadmap with machine-checkable verification commands
-- [`docs/FIELD_REPORT_2026-12.md`](docs/FIELD_REPORT_2026-12.md) — real traffic, cost and latency snapshot
+- [`docs/FIELD_REPORT_2026-12.md`](docs/FIELD_REPORT_2026-12.md) — first 3 days: real traffic, cost and latency snapshot
+- [`docs/FIELD_REPORT_2027-01.md`](docs/FIELD_REPORT_2027-01.md) — 6-day cumulative report and v0.9.3 process analysis
 - [`CHANGELOG.md`](CHANGELOG.md) — release history
 - [`config.example.yaml`](config.example.yaml) — full configuration schema
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — PR gate, invariants, provider reports
