@@ -325,7 +325,7 @@ model. The local alias is never added to a free pool automatically.
 
 | Path | Behavior |
 |---|---|
-| `GET /healthz` | `{"status":"ok","service":"librewrap","version":"0.9.3",...}` |
+| `GET /healthz` | `{"status":"ok","service":"librewrap","version":"0.11.0",...}` |
 | `GET /v1/models` | Aliases with `context_length` and `max_output_tokens` |
 | `POST /v1/chat/completions` | Raw JSON pass-through; SSE streaming supported |
 | `GET /stats` | Counters, cooldowns, named budgets, provider usage and rate hints, per-key daily usage (`key_usage`), stream-break causes, cached/fresh prompt tokens, policy blocks (`policy_blocked_total`), cancelled cost (`cancelled_cost_total`), sticky sources, reload status, recent 50 requests |
@@ -383,6 +383,7 @@ re-pins the session on the next success. Response headers include `X-Request-ID`
 - [`docs/FREE_MODELS.md`](docs/FREE_MODELS.md) — verified providers, guards, prices
 - [`docs/providers.json`](docs/providers.json) — machine-readable dated/sourced provider feed
 - [`docs/TASKS.yaml`](docs/TASKS.yaml) — roadmap with machine-checkable verification commands
+- [`examples/`](examples/README.md) — client recipes for OpenCode, Aider, Continue/Cursor, milk and local Ollama
 - [`docs/FIELD_REPORT_2026-12.md`](docs/FIELD_REPORT_2026-12.md) — first 3 days: real traffic, cost and latency snapshot
 - [`docs/FIELD_REPORT_2027-01.md`](docs/FIELD_REPORT_2027-01.md) — 6-day cumulative report and v0.9.3 process analysis
 - [`CHANGELOG.md`](CHANGELOG.md) — release history

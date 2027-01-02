@@ -141,9 +141,9 @@ tasks:
   - id: client-examples
     version: v0.11
     area: distribution
-    status: planned
+    status: done
     effort: S
-    summary: "examples/ for OpenCode, Claude Code, Cursor, Aider, milk and Docker+Ollama."
+    summary: "examples/ for OpenCode, Aider, Continue/Cursor, milk, local Ollama and the Claude Code limitation."
     verify: "test -d examples && go test ./..."
   - id: list-submissions
     version: v0.12

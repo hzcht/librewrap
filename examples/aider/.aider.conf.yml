@@ -1,0 +1,10 @@
+# Example Aider config for librewrap (OpenAI-compatible endpoint).
+# Copy to ~/.aider.conf.yml or pass the values as CLI flags.
+# Adjust the port to your server.listen (8080 default, 18080 on the Windows service).
+openai-api-base: http://127.0.0.1:8080/v1
+# Dummy local client key when librewrap server.api_key is unset.
+openai-api-key: librewrap-local
+# Aider strips the leading `openai/` provider prefix before sending `model`.
+model: openai/librewrap/auto
+# Optional: keep the ladder explicit or use librewrap/free for free-only Aider.
+# model: openai/librewrap/free

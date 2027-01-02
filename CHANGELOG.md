@@ -3,7 +3,7 @@
 Notable changes to librewrap. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions track `buildVersion` in `cmd/librewrap/main.go`.
 
-## [Unreleased]
+## [0.11.0] - 2027-01-02
 
 ### Added
 
@@ -66,6 +66,8 @@ versions track `buildVersion` in `cmd/librewrap/main.go`.
 - Quota cooldowns without a reset hint now double from `max_cooldown_sec` up to
   the 7-day cap on repeated failures (reset-canary probing); `route`/`estimate`
   tier previews expose `cold_prefix_penalty` when cached-input pricing is set.
+- Added `examples/` client recipes for OpenCode, Aider, Continue/Cursor, milk,
+  local Ollama and the honest Claude Code limitation.
 - Added reflection tests enforcing that persisted ledger/state/recent-request
   schemas contain no body-capable fields, and `bench/` with a fake-upstream load
   matrix and proxy-overhead benchmarks.

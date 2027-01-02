@@ -1,0 +1,60 @@
+{
+  // Example OpenCode profile for librewrap.
+  // `librewrap init --opencode` merges this provider block automatically and
+  // preserves unrelated keys/comments. Adjust the port to your server.listen.
+  "providers": {
+    "librewrap": {
+      "name": "librewrap",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "http://127.0.0.1:8080/v1",
+        // Dummy client key when librewrap server.api_key is unset.
+        // With server.api_key set use "{env:LIBREWRAP_API_KEY}" instead.
+        "apiKey": "librewrap-local"
+      },
+      "models": {
+        "auto": {
+          "modelID": "librewrap/auto",
+          "name": "librewrap auto (free -> capped cheap)",
+          "capabilities": {
+            "tools": true,
+            "input": ["text"],
+            "output": ["text"]
+          },
+          "limit": {
+            "context": 256000,
+            "output": 65536
+          }
+        },
+        "free": {
+          "modelID": "librewrap/free",
+          "name": "librewrap free pool",
+          "capabilities": {
+            "tools": true,
+            "input": ["text"],
+            "output": ["text"]
+          }
+        },
+        "cheap": {
+          "modelID": "librewrap/cheap",
+          "name": "librewrap cheap pool (budget capped)",
+          "capabilities": {
+            "tools": true,
+            "input": ["text"],
+            "output": ["text"]
+          }
+        },
+        "local": {
+          "modelID": "librewrap/local",
+          "name": "librewrap local floor (Ollama/LM Studio)",
+          "capabilities": {
+            "tools": true,
+            "input": ["text"],
+            "output": ["text"]
+          }
+        }
+      }
+    }
+  },
+  "model": "librewrap/auto"
+}
