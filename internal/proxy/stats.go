@@ -35,6 +35,8 @@ type counters struct {
 	QuotaExhausted     int64   `json:"quota_exhausted"`
 	StreamBreaks       int64   `json:"stream_breaks"`
 	ClientCancels      int64   `json:"client_cancels"`
+	PolicyBlocked      int64   `json:"policy_blocked,omitempty"`
+	CancelledCost      float64 `json:"cancelled_cost,omitempty"`
 }
 
 type recentRequest struct {
@@ -51,6 +53,7 @@ type recentRequest struct {
 	PromptTokens       int64   `json:"prompt_tokens"`
 	CompletionTokens   int64   `json:"completion_tokens"`
 	CachedPromptTokens int64   `json:"cached_prompt_tokens,omitempty"`
+	FreshPromptTokens  int64   `json:"fresh_prompt_tokens,omitempty"`
 	Cost               float64 `json:"cost"`
 	Route              string  `json:"route"`
 	StreamBreak        bool    `json:"stream_break,omitempty"`
@@ -106,6 +109,8 @@ type statsTracker struct {
 	reloads                 map[string]int64
 	keyUsageDay             string
 	keyUsage                map[string]map[string]keyUsageCounters
+	policyBlockedTotal      int64
+	cancelledCostTotal      float64
 	lastReloadError         string
 	lastReloadAt            time.Time
 }
@@ -119,6 +124,8 @@ type statsExtras struct {
 	ClientCancelsTotal      int64
 	CachedPromptTokensTotal int64
 	BadToolDeltaTotal       int64
+	PolicyBlockedTotal      int64
+	CancelledCostTotal      float64
 }
 
 type reloadSummary struct {
@@ -192,6 +199,10 @@ func (t *statsTracker) recordRequestDetail(alias string, attempts int, success b
 	c := t.aliasCounterLocked(alias)
 	c.Requests++
 	c.Attempts += int64(attempts)
+	if errorCode == "budget_exhausted" || errorCode == "payment_required" {
+		c.PolicyBlocked++
+		t.policyBlockedTotal++
+	}
 	if status == http.StatusTooManyRequests {
 		c.RateLimits++
 	}
@@ -398,6 +409,19 @@ func (t *statsTracker) recordCachedTokens(alias, provider string, tokens int) {
 	t.cachedPromptTokensTotal += count
 }
 
+func (t *statsTracker) recordCancelledCost(alias, provider string, cost float64) {
+	if cost <= 0 {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.aliasCounterLocked(alias).CancelledCost += cost
+	if provider != "" {
+		t.providerCounterLocked(provider).CancelledCost += cost
+	}
+	t.cancelledCostTotal += cost
+}
+
 func (t *statsTracker) recordStickySource(source string) {
 	if source == "" || source == "disabled" {
 		return
@@ -444,6 +468,8 @@ func (t *statsTracker) snapshotExtras() statsExtras {
 		ClientCancelsTotal:      t.clientCancelsTotal,
 		CachedPromptTokensTotal: t.cachedPromptTokensTotal,
 		BadToolDeltaTotal:       t.badToolDeltaTotal,
+		PolicyBlockedTotal:      t.policyBlockedTotal,
+		CancelledCostTotal:      t.cancelledCostTotal,
 	}
 }
 
@@ -517,6 +543,8 @@ type statsResponse struct {
 	ProviderUsage           map[string]providerQuotaInfo    `json:"provider_usage,omitempty"`
 	CachedPromptTokensTotal int64                           `json:"cached_prompt_tokens_total"`
 	ClientCancelsTotal      int64                           `json:"client_cancels_total"`
+	PolicyBlockedTotal      int64                           `json:"policy_blocked_total"`
+	CancelledCostTotal      float64                         `json:"cancelled_cost_total"`
 	StreamBreaksByCause     map[string]int64                `json:"stream_breaks_by_cause,omitempty"`
 	StickySources           map[string]int64                `json:"sticky_source_counts,omitempty"`
 	ConfigReloads           map[string]int64                `json:"config_reloads,omitempty"`
@@ -557,6 +585,8 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		ProviderUsage:           s.providerUsageSnapshot(st.cfg),
 		CachedPromptTokensTotal: extras.CachedPromptTokensTotal,
 		ClientCancelsTotal:      extras.ClientCancelsTotal,
+		PolicyBlockedTotal:      extras.PolicyBlockedTotal,
+		CancelledCostTotal:      extras.CancelledCostTotal,
 		StreamBreaksByCause:     extras.StreamBreakCauses,
 		StickySources:           extras.StickySources,
 		ConfigReloads:           extras.Reloads,

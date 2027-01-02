@@ -164,6 +164,54 @@ func (g *Guard) Reconcile() (int, error) {
 	return drift, nil
 }
 
+// ResetAfterNamed returns the time until the next rollover that restores
+// headroom for the named budget. It uses the binding cap: a monthly cap reached
+// by spend or by the pending estimate yields the month boundary, otherwise the
+// day boundary. It never mutates state.
+func (g *Guard) ResetAfterNamed(name string, estimate float64) (time.Duration, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	b, ok := g.budgets[name]
+	if !ok {
+		return 0, false
+	}
+	now := g.now()
+	day, month := g.boundaries(now, b)
+	var daySpent, monthSpent int64
+	if nl := g.ledger.Budgets[name]; nl != nil {
+		if nl.Day.Key == day {
+			daySpent = nl.Day.Spent
+		}
+		if nl.Month.Key == month {
+			monthSpent = nl.Month.Spent
+		}
+	}
+	reserved := g.reservedBy[name]
+	est := toUnits(estimate)
+	monthHit := b.MonthlyLimit > 0 && monthSpent+reserved+est > toUnits(b.MonthlyLimit)
+	dayHit := b.DailyLimit > 0 && daySpent+reserved+est > toUnits(b.DailyLimit)
+	loc := now.Local()
+	if normalizeBoundary(b.DayBoundary) == "utc" {
+		loc = now.UTC()
+	}
+	nextMonth := func() time.Time {
+		return time.Date(loc.Year(), loc.Month()+1, 1, 0, 0, 0, 0, loc.Location())
+	}
+	nextDay := func() time.Time {
+		return time.Date(loc.Year(), loc.Month(), loc.Day()+1, 0, 0, 0, 0, loc.Location())
+	}
+	switch {
+	case monthHit || (b.MonthlyLimit > 0 && b.DailyLimit == 0):
+		return nextMonth().Sub(loc), true
+	case dayHit || b.DailyLimit > 0:
+		return nextDay().Sub(loc), true
+	case b.MonthlyLimit > 0:
+		return nextMonth().Sub(loc), true
+	default:
+		return 0, false
+	}
+}
+
 // MarkFirstByte records that a paid stream started delivering bytes so a crash
 // reconciliation commits the estimate instead of releasing it.
 func (g *Guard) MarkFirstByte(name, reqID string) error {

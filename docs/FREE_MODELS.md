@@ -8,7 +8,10 @@ model. No secrets are stored here.
 
 A machine-readable, dated and sourced feed of the same free providers is
 available at [`docs/providers.json`](providers.json)
-(`schema: librewrap.providers.v1`, updated 2027-01-02).
+(`schema: librewrap.providers.v2`, updated 2027-01-02). Model entries carry
+models.dev-aligned `limit`, `cost`, `capabilities` and `modalities` metadata
+where matched; refresh offline with
+`librewrap catalog enrich --from models.dev.json --out docs/providers.json`.
 
 ## Free pools
 

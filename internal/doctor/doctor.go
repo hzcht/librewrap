@@ -9,8 +9,8 @@
 // max_retries caps, assumed_max_output_tokens below a paid model limit,
 // opencode.jsonc providers.librewrap baseURL/alias/limit mismatches, legacy
 // budget_guard_enforced aliases without named budgets, billing_blocked provider
-// cooldowns, and stale binary/config state; a binary built by `go run` is skipped
-// for mtime checks.
+// cooldowns, unavailable OS keyring backends for keyring: references, and stale
+// binary/config state; a binary built by `go run` is skipped for mtime checks.
 package doctor
 
 import (
@@ -33,6 +33,7 @@ import (
 	"github.com/hzcht/librewrap/internal/config"
 	"github.com/hzcht/librewrap/internal/envfile"
 	"github.com/hzcht/librewrap/internal/jsonc"
+	"github.com/hzcht/librewrap/internal/keyring"
 	"github.com/hzcht/librewrap/internal/netx"
 )
 
@@ -43,7 +44,10 @@ const (
 	maxConcurrentChecks  = 8
 )
 
-var envRefPattern = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
+var (
+	envRefPattern     = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
+	keyringRefPattern = regexp.MustCompile(`keyring:[A-Za-z0-9._/-]+`)
+)
 
 // Options configures a doctor run.
 type Options struct {
@@ -133,6 +137,12 @@ func Run(ctx context.Context, opts Options) Report {
 				rep.Warnings = append(rep.Warnings, fmt.Sprintf("env variable %s is not set in environment or env file", ref.Name))
 			}
 		}
+		if refs := collectKeyringRefs(raw); len(refs) > 0 {
+			if err := keyring.Available(); err != nil {
+				rep.Warnings = append(rep.Warnings, fmt.Sprintf(
+					"OS keyring unavailable for %d reference(s) (%s): %v", len(refs), strings.Join(refs, ", "), err))
+			}
+		}
 	}
 	cfg, err := config.LoadWithLookup(opts.ConfigPath, lookup)
 	if err != nil {
@@ -152,6 +162,7 @@ func Run(ctx context.Context, opts Options) Report {
 	}
 	rep.Budget = checkBudget(cfg, &rep)
 	rep.Warnings = append(rep.Warnings, configWarnings(cfg)...)
+	rep.Warnings = append(rep.Warnings, localTierWarnings(cfg)...)
 	if ocPath := resolveOpencodePath(opts.OpencodePath); ocPath != "" {
 		rep.Warnings = append(rep.Warnings, checkOpencode(cfg, ocPath)...)
 	}
@@ -183,6 +194,19 @@ func collectEnvRefs(raw []byte, envMap map[string]string) []EnvRef {
 		_, inFile := envMap[name]
 		refs = append(refs, EnvRef{Name: name, InEnv: ok && v != "", InEnvFile: inFile})
 	}
+	return refs
+}
+
+func collectKeyringRefs(raw []byte) []string {
+	seen := map[string]bool{}
+	refs := make([]string, 0)
+	for _, ref := range keyringRefPattern.FindAllString(string(raw), -1) {
+		if !seen[ref] {
+			seen[ref] = true
+			refs = append(refs, ref)
+		}
+	}
+	slices.Sort(refs)
 	return refs
 }
 
@@ -416,6 +440,45 @@ func coldReserves(cfg *config.Config, providers map[string]struct {
 	}
 	slices.Sort(out)
 	return out
+}
+
+func localTierWarnings(cfg *config.Config) []string {
+	if cfg == nil {
+		return nil
+	}
+	local := map[string]bool{}
+	var names []string
+	for name, p := range cfg.Providers {
+		if p == nil || p.Runtime == "" {
+			continue
+		}
+		local[name] = true
+		names = append(names, fmt.Sprintf("%s (%s)", name, p.Runtime))
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	slices.Sort(names)
+	used := false
+	for _, a := range cfg.Aliases {
+		if a == nil {
+			continue
+		}
+		if a.Type == "direct" && local[a.Provider] {
+			used = true
+		}
+		for _, e := range a.Pool {
+			if local[e.Provider] {
+				used = true
+			}
+		}
+	}
+	if used {
+		return []string{fmt.Sprintf("local tier available: %s; local floor can absorb ideation/summarization at 0 cost; run librewrap drill --tier local",
+			strings.Join(names, ", "))}
+	}
+	return []string{fmt.Sprintf("local tier configured but not referenced by any alias: %s; add a librewrap/local alias or drill --tier local",
+		strings.Join(names, ", "))}
 }
 
 func checkBudget(cfg *config.Config, rep *Report) *budget.Status {

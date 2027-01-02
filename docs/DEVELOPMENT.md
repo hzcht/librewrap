@@ -39,8 +39,11 @@ commit secret values; tests must use dummy `t.Setenv` values.
 | `cmd/librewrap/opencode_init.go` | `init --opencode`: JSONC-preserving merge of `providers.librewrap` and default model, backup, atomic write. |
 | `cmd/librewrap/migrate_budgets.go` | `migrate-budgets`: comment-preserving YAML conversion of legacy `budget_guard_enforced` aliases to named budgets, backup, atomic write. |
 | `cmd/librewrap/route.go` | `route --file/--json`: read-only routing preview using `proxy.PreviewRoute`; `estimate --all-tiers` flags. |
+| `cmd/librewrap/catalog.go` | `catalog enrich --from models.dev.json`: offline provider-feed enrichment, stdout or `--out`. |
 | `cmd/librewrap/proc_*.go` | Platform-specific detached-process attributes. |
 | `internal/jsonc` | Comment/trailing-comma stripping and offset-preserving JSONC parser for safe config edits. |
+| `internal/keyring` | OS keyring secret resolution for `keyring:service/account` refs (Windows CredReadW, macOS `security`, Linux `secret-tool`). |
+| `internal/catalog` | Offline models.dev snapshot enrichment for the dated provider feed (`docs/providers.json` v2). |
 | `internal/config` | Strict YAML (`KnownFields`), `${ENV}` expansion, defaults, validation, strategies, provider guards; contract in `doc.go`. |
 | `internal/netx` | Per-provider HTTP transport with explicit route (`proxy_url` → `proxy.url` → environment). |
 | `internal/budget` | JSON ledger v3 (int64 1/10000 units) Guard: legacy `Reserve` → `Commit` plus named budgets and durable `pending` reservations (`named.go`) with `MarkFirstByte`, startup reconciliation, `NamedStatuses`; fsync + atomic replace; live `UpdateLimits`/`SetDayBoundary`/`SetBudgets`. |

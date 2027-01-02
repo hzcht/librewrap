@@ -1,5 +1,8 @@
 # librewrap example config. Copy to config.yaml (gitignored), export the referenced
-# env variables or pass them with --env-file .env. Unknown fields are rejected.
+# env variables or pass them with --env-file .env. API keys may instead use
+# keyring:service/account references backed by the OS credential store
+# (Windows Credential Manager, macOS Keychain, Linux secret-tool); the config
+# keeps only references. Unknown fields are rejected.
 # Provider URLs, model ids and RedMadRouter prices were verified 2026-12-27/28;
 # availability, quotas and prices change, so re-check with `librewrap doctor` and
 # `librewrap probe --tools --stream`; see docs/FREE_MODELS.md for the current snapshot
@@ -238,6 +241,9 @@ providers:
         # Public RedMadRouter price list, RUB per 1M tokens incl. VAT (2026-12-27).
         cost_per_1m_input: 154.2409
         cost_per_1m_output: 462.7226
+        # Optional discounted price for prompt tokens reported as cache hits
+        # (models.dev cost.cache_read); 0/unset falls back to cost_per_1m_input.
+        # cost_per_1m_cached_input: 15.4241
         context_window: 1000000
         max_output_tokens: 16384
       qwen3.7-flash:

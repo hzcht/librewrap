@@ -167,13 +167,31 @@ func costOf(m *config.Model, inputTokens, outputTokens int) float64 {
 	return (float64(inputTokens)*m.CostPer1MInput + float64(outputTokens)*m.CostPer1MOutput) / 1_000_000
 }
 
+// costOfUsage splits prompt tokens into fresh input and cache hits using the
+// optional cached-input price (falling back to the normal input price). Cache
+// hits are a subset of inputTokens, never additive.
+func costOfUsage(m *config.Model, inputTokens, outputTokens, cachedTokens int) float64 {
+	if cachedTokens < 0 {
+		cachedTokens = 0
+	}
+	if cachedTokens > inputTokens {
+		cachedTokens = inputTokens
+	}
+	fresh := inputTokens - cachedTokens
+	cachedPrice := m.CostPer1MCachedInput
+	if cachedPrice <= 0 {
+		cachedPrice = m.CostPer1MInput
+	}
+	return (float64(fresh)*m.CostPer1MInput + float64(cachedTokens)*cachedPrice + float64(outputTokens)*m.CostPer1MOutput) / 1_000_000
+}
+
 // actualCost trusts provider-reported cost only when explicitly configured,
 // because the reported currency/value semantics differ across aggregators.
 func actualCost(prov *config.Provider, res attemptResult, mdl *config.Model, inputTokens, outputTokens int) float64 {
 	if prov != nil && prov.TrustUsageCost && res.usage != nil && res.usage.Cost != nil && *res.usage.Cost >= 0 {
 		return *res.usage.Cost
 	}
-	return costOf(mdl, inputTokens, outputTokens)
+	return costOfUsage(mdl, inputTokens, outputTokens, res.usage.cachedPromptTokens())
 }
 
 func prepareUpstreamBody(req map[string]any, upstreamModel string, stream, injectStreamUsage bool) ([]byte, error) {

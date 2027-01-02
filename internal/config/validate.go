@@ -193,7 +193,7 @@ func (c *Config) validateProvider(name string, p *Provider, add func(string, ...
 		}
 	}
 	if len(p.EffectiveAPIKeys()) == 0 && !isLoopbackBaseURL(p.BaseURL) {
-		add("provider %q: api_key or api_keys must contain an environment reference (loopback local providers may omit it)", name)
+		add("provider %q: api_key or api_keys must reference ${ENV_VAR} or keyring:service/account (loopback local providers may omit it)", name)
 	}
 	if err := checkProxyRoute(p.ProxyURL); err != nil {
 		add("provider %q: proxy_url: %v", name, err)
@@ -215,7 +215,8 @@ func (c *Config) validateProvider(name string, p *Provider, add func(string, ...
 		if strings.TrimSpace(m.UpstreamName) == "" {
 			add("provider %q model %q: upstream_name must not be empty", name, mname)
 		}
-		if math.IsNaN(m.CostPer1MInput) || math.IsNaN(m.CostPer1MOutput) || m.CostPer1MInput < 0 || m.CostPer1MOutput < 0 {
+		if math.IsNaN(m.CostPer1MInput) || math.IsNaN(m.CostPer1MOutput) || math.IsNaN(m.CostPer1MCachedInput) ||
+			m.CostPer1MInput < 0 || m.CostPer1MOutput < 0 || m.CostPer1MCachedInput < 0 {
 			add("provider %q model %q: prices must be non-negative", name, mname)
 		}
 		if m.ContextWindow < 0 || m.MaxOutputTokens < 0 {

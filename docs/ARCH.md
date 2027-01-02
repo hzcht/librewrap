@@ -255,7 +255,11 @@ sums/count, `bad_tool_json`, `bad_tool_delta`, `unexpected_cost`, `quota_exhaust
 `stream_breaks`, `client_cancels`), sorted cooldowns (including `reason` and `cooling_until`),
 `provider_cooldowns` (active provider-wide quota/key-invalid cooldowns),
 `key_usage` (per-provider daily attempt/request/token/cost counters by key index;
-key values and hashes are never exposed),
+key values and hashes are never exposed), `policy_blocked_total` / per-counter
+`policy_blocked` (local budget 402s, separate from upstream failures),
+`cancelled_cost_total` / per-counter `cancelled_cost` (cost of successful
+client-cancelled streams), fresh-prompt decomposition (`fresh_prompt_tokens` in
+recent requests/logs; cached tokens are a subset of prompt tokens),
 `provider_usage` (proactive quota limits/usage/reset countdowns plus passive
 `rate_limit_remaining`/`rate_limit_reset` hints), newest-first 50-entry
 `recent_requests` ring (no bodies/keys, includes `stream_break` and
@@ -310,6 +314,12 @@ included.
 - Quota cooldowns are provider-wide across requests: every model/key of the provider
   is skipped until the reported reset (capped at 7 days); single-key 401/403 cools the
   provider as `key_invalid`. Both are exposed in `/stats.provider_cooldowns`.
+- Named-budget 402 responses carry `Retry-After` until the binding day/month
+  rollover, `X-Librewrap-Next-Reset`, and spent/cap details; request logs record
+  `cached_prompt_tokens` and `fresh_prompt_tokens` as a decomposition of
+  `prompt_tokens` (cached is a subset, never additive). Local cost calculation
+  uses optional `cost_per_1m_cached_input` for cache hits (falling back to
+  `cost_per_1m_input`); reservation remains full-price upper bound.
 - `X-Librewrap-Cost` is an upper-bound estimate in `budget_guard.currency`; final cost is
   in logs and the ledger. `X-Librewrap-Budget-Warning` is advisory (spend+reserved >=
   `warn_at`) and never changes admission; `/metrics` exposes `*_used_ratio` and
@@ -342,8 +352,11 @@ included.
 - Upstream routing is explicit per provider: `proxy_url`, then global `proxy.url`;
   `"direct"` disables proxying and empty follows environment proxy variables. The
   same route applies to `librewrap probe` and `librewrap doctor` (labels only in output).
-- Secrets appear only as `${ENV}` references (including every `api_keys` element);
-  literal keys fail at config load. Key values/hashes are never logged or exposed.
+- Secrets appear only as `${ENV}` references or `keyring:service/account`
+  references (including every `api_keys` element); literal keys fail at config
+  load. Keyring references resolve through the OS credential store (Windows
+  Credential Manager, macOS Keychain, Linux `secret-tool`), and `doctor` warns
+  when the backend is unavailable. Key values/hashes are never logged or exposed.
   Per-key `/stats.key_usage` reports only key indices, daily attempts/requests,
   tokens and cost. Official API keys only: no subscription/OAuth routing, shared
   keys or relay backends. Release artifacts are checksummed and build-provenance

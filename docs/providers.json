@@ -1,6 +1,6 @@
 {
-  "schema": "librewrap.providers.v1",
-  "updated_at": "2027-01-02",
+  "schema": "librewrap.providers.v2",
+  "updated_at": "2027-01-01",
   "verified_at": "2026-12-28",
   "license": "MIT",
   "sources": [
@@ -26,10 +26,113 @@
       "tier": "free",
       "routed": true,
       "models": [
-        "deepseek-v4-flash:free",
-        "deepseek-v4.1-flash:free",
-        "mimo-v2.6-flash:free",
-        "mimo-v2.5:free"
+        {
+          "id": "deepseek-v4-flash:free",
+          "name": "DeepSeek V4 Flash (Free)",
+          "limit": {
+            "context": 1000000,
+            "output": 128000
+          },
+          "cost": {
+            "input": 0,
+            "output": 0
+          },
+          "capabilities": {
+            "tool_call": true,
+            "reasoning": true,
+            "attachment": false,
+            "structured_output": false
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          }
+        },
+        {
+          "id": "deepseek-v4.1-flash:free",
+          "name": "DeepSeek V4.1 Flash (Free)",
+          "limit": {
+            "context": 1048576,
+            "output": 128000
+          },
+          "cost": {
+            "input": 0,
+            "output": 0
+          },
+          "capabilities": {
+            "tool_call": true,
+            "reasoning": true,
+            "attachment": true,
+            "structured_output": false
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          }
+        },
+        {
+          "id": "mimo-v2.6-flash:free",
+          "name": "MiMo V2.6 Flash (Free)",
+          "limit": {
+            "context": 1048576,
+            "output": 128000
+          },
+          "cost": {
+            "input": 0,
+            "output": 0
+          },
+          "capabilities": {
+            "tool_call": true,
+            "reasoning": true,
+            "attachment": true,
+            "structured_output": false
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          }
+        },
+        {
+          "id": "mimo-v2.5:free",
+          "name": "MiMo V2.5 (Free)",
+          "limit": {
+            "context": 1048576,
+            "output": 128000
+          },
+          "cost": {
+            "input": 0,
+            "output": 0
+          },
+          "capabilities": {
+            "tool_call": true,
+            "reasoning": true,
+            "attachment": true,
+            "structured_output": false
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          }
+        }
       ],
       "notes": "7-day rolling free allowance; observed 429 free_tier_limit_reached",
       "verified_at": "2026-12-28",
@@ -42,10 +145,115 @@
       "tier": "free",
       "routed": true,
       "models": [
-        "nvidia/nemotron-3.5-lightning:free",
-        "nvidia/nemotron-3.5-super-vl:free",
-        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-        "recursive/flint-v1.1:free"
+        {
+          "id": "nvidia/nemotron-3.5-lightning:free",
+          "name": "Nemotron 3.5 Lightning (free)",
+          "limit": {
+            "context": 1000000,
+            "output": 65536
+          },
+          "cost": {
+            "input": 0,
+            "output": 0
+          },
+          "capabilities": {
+            "tool_call": true,
+            "reasoning": true,
+            "attachment": false,
+            "structured_output": false
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          }
+        },
+        {
+          "id": "nvidia/nemotron-3.5-super-vl:free",
+          "name": "Nemotron 3.5 Super VL (free)",
+          "limit": {
+            "context": 1000000,
+            "output": 131072
+          },
+          "cost": {
+            "input": 0,
+            "output": 0
+          },
+          "capabilities": {
+            "tool_call": true,
+            "reasoning": true,
+            "attachment": true,
+            "structured_output": true
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image",
+              "video"
+            ],
+            "output": [
+              "text"
+            ]
+          }
+        },
+        {
+          "id": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+          "name": "Nemotron 3 Nano Omni (free)",
+          "limit": {
+            "context": 256000,
+            "output": 65536
+          },
+          "cost": {
+            "input": 0,
+            "output": 0
+          },
+          "capabilities": {
+            "tool_call": true,
+            "reasoning": true,
+            "attachment": true,
+            "structured_output": false
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image",
+              "video",
+              "audio"
+            ],
+            "output": [
+              "text"
+            ]
+          }
+        },
+        {
+          "id": "recursive/flint-v1.1:free",
+          "name": "Flint 1.1 (free)",
+          "limit": {
+            "context": 262144,
+            "output": 235929
+          },
+          "cost": {
+            "input": 0,
+            "output": 0
+          },
+          "capabilities": {
+            "tool_call": true,
+            "reasoning": true,
+            "attachment": false,
+            "structured_output": false
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          }
+        }
       ],
       "notes": "50 requests/day free tier (UTC midnight reset); observed 429 free-models-per-day; meta openrouter/free only in librewrap/free-router",
       "verified_at": "2026-12-28",
@@ -58,8 +266,12 @@
       "tier": "free",
       "routed": true,
       "models": [
-        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-        "nvidia/nemotron-3.5-lightning:free"
+        {
+          "id": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
+        },
+        {
+          "id": "nvidia/nemotron-3.5-lightning:free"
+        }
       ],
       "notes": "Tools/stream ok; shared free-tier cap; usage.cost=0 reported",
       "verified_at": "2026-12-28",
@@ -72,10 +284,18 @@
       "tier": "free",
       "routed": true,
       "models": [
-        "nvidia/nemotron-3.5-super-vl:free",
-        "nvidia/nemotron-3.5-lightning:free",
-        "recursive/flint-v1.1:free",
-        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
+        {
+          "id": "nvidia/nemotron-3.5-super-vl:free"
+        },
+        {
+          "id": "nvidia/nemotron-3.5-lightning:free"
+        },
+        {
+          "id": "recursive/flint-v1.1:free"
+        },
+        {
+          "id": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
+        }
       ],
       "notes": "Free limits 10 RPM / 100 RPD",
       "verified_at": "2026-12-28",
@@ -88,8 +308,12 @@
       "tier": "free",
       "routed": true,
       "models": [
-        "nvidia/nemotron-3.5-super-vl:free",
-        "nvidia/nemotron-3.5-lightning:free"
+        {
+          "id": "nvidia/nemotron-3.5-super-vl:free"
+        },
+        {
+          "id": "nvidia/nemotron-3.5-lightning:free"
+        }
       ],
       "notes": "5 RPD without balance (50 with balance); meta neuralgate/free only in librewrap/free-router",
       "verified_at": "2026-12-28",
@@ -102,13 +326,193 @@
       "tier": "free",
       "routed": true,
       "models": [
-        "nvidia/nemotron-3.5-lightning:free",
-        "nvidia/nemotron-3.5-super-vl:free",
-        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-        "recursive/flint-v1.1:free",
-        "upstage/solar-mini-4-5-free",
-        "stealth/glyph-cluster",
-        "liquid/lfm-3-1.7b:free"
+        {
+          "id": "nvidia/nemotron-3.5-lightning:free",
+          "name": "NVIDIA: Nemotron 3.5 Lightning (free)",
+          "limit": {
+            "context": 1000000,
+            "output": 65000
+          },
+          "cost": {
+            "input": 0,
+            "output": 0
+          },
+          "capabilities": {
+            "tool_call": true,
+            "reasoning": true,
+            "attachment": false,
+            "structured_output": false
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          }
+        },
+        {
+          "id": "nvidia/nemotron-3.5-super-vl:free",
+          "name": "NVIDIA: Nemotron 3.5 Super VL (free)",
+          "limit": {
+            "context": 1000000,
+            "output": 131072
+          },
+          "cost": {
+            "input": 0,
+            "output": 0
+          },
+          "capabilities": {
+            "tool_call": true,
+            "reasoning": true,
+            "attachment": true,
+            "structured_output": true
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image",
+              "video"
+            ],
+            "output": [
+              "text"
+            ]
+          }
+        },
+        {
+          "id": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+          "name": "NVIDIA: Nemotron 3 Nano Omni (free)",
+          "limit": {
+            "context": 256000,
+            "output": 65536
+          },
+          "cost": {
+            "input": 0,
+            "output": 0
+          },
+          "capabilities": {
+            "tool_call": true,
+            "reasoning": true,
+            "attachment": true,
+            "structured_output": false
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image",
+              "video",
+              "audio"
+            ],
+            "output": [
+              "text"
+            ]
+          }
+        },
+        {
+          "id": "recursive/flint-v1.1:free",
+          "name": "Recursive: Flint 1.1 (free)",
+          "limit": {
+            "context": 262144,
+            "output": 235929
+          },
+          "cost": {
+            "input": 0,
+            "output": 0
+          },
+          "capabilities": {
+            "tool_call": true,
+            "reasoning": true,
+            "attachment": false,
+            "structured_output": false
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          }
+        },
+        {
+          "id": "upstage/solar-mini-4-5-free",
+          "name": "Upstage: Solar Mini 4.5 (free)",
+          "limit": {
+            "context": 524288,
+            "output": 131072
+          },
+          "cost": {
+            "input": 0,
+            "output": 0
+          },
+          "capabilities": {
+            "tool_call": true,
+            "reasoning": true,
+            "attachment": false,
+            "structured_output": false
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          }
+        },
+        {
+          "id": "stealth/glyph-cluster",
+          "name": "Glyph Cluster",
+          "limit": {
+            "context": 256000,
+            "output": 256000
+          },
+          "cost": {
+            "input": 0,
+            "output": 0
+          },
+          "capabilities": {
+            "tool_call": true,
+            "reasoning": true,
+            "attachment": false,
+            "structured_output": false
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          }
+        },
+        {
+          "id": "liquid/lfm-3-1.7b:free",
+          "name": "LiquidAI: LFM3-1.7B (free)",
+          "limit": {
+            "context": 262144,
+            "output": 8192
+          },
+          "cost": {
+            "input": 0,
+            "output": 0
+          },
+          "capabilities": {
+            "tool_call": true,
+            "reasoning": true,
+            "attachment": false,
+            "structured_output": true
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          }
+        }
       ],
       "notes": "Chat ok with usage.cost=0; gateway base URL has no /v1; meta openrouter/free and kilo-auto/free only in librewrap/free-router",
       "verified_at": "2026-12-28",
@@ -121,7 +525,9 @@
       "tier": "free",
       "routed": true,
       "models": [
-        "verstak/free"
+        {
+          "id": "verstak/free"
+        }
       ],
       "notes": "~5 free requests/day; 262K context; tools verified",
       "verified_at": "2026-12-28",
@@ -134,7 +540,9 @@
       "tier": "free",
       "routed": true,
       "models": [
-        "solar-pro-4"
+        {
+          "id": "solar-pro-4"
+        }
       ],
       "notes": "128K context; free tier includes a data-training warning; other free models require a dashboard claim",
       "verified_at": "2026-12-28",
@@ -147,9 +555,15 @@
       "tier": "free",
       "routed": true,
       "models": [
-        "nvidia/nemotron-3.5-lightning-30b-a3b",
-        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
-        "google/gemma-4-31b-it"
+        {
+          "id": "nvidia/nemotron-3.5-lightning-30b-a3b"
+        },
+        {
+          "id": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+        },
+        {
+          "id": "google/gemma-4-31b-it"
+        }
       ],
       "notes": "20 RPM / 200 RPD",
       "verified_at": "2026-12-28",
@@ -162,12 +576,192 @@
       "tier": "free",
       "routed": true,
       "models": [
-        "gemini-3.5-flash-lite",
-        "gemini-3.1-flash-lite",
-        "gemini-3.6-flash",
-        "gemini-3.5-flash",
-        "gemini-4-hydrogen",
-        "gemini-flash-lite-latest"
+        {
+          "id": "gemini-3.5-flash-lite",
+          "name": "Gemini 3.5 Flash Lite",
+          "limit": {
+            "context": 1048576,
+            "output": 65536
+          },
+          "cost": {
+            "input": 0.3,
+            "output": 2.5,
+            "cache_read": 0.03
+          },
+          "capabilities": {
+            "tool_call": true,
+            "reasoning": true,
+            "attachment": true,
+            "structured_output": true
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image",
+              "video",
+              "audio",
+              "pdf"
+            ],
+            "output": [
+              "text"
+            ]
+          }
+        },
+        {
+          "id": "gemini-3.1-flash-lite",
+          "name": "Gemini 3.1 Flash Lite",
+          "limit": {
+            "context": 1048576,
+            "output": 65536
+          },
+          "cost": {
+            "input": 0.25,
+            "output": 1.5,
+            "cache_read": 0.025
+          },
+          "capabilities": {
+            "tool_call": true,
+            "reasoning": true,
+            "attachment": true,
+            "structured_output": true
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image",
+              "video",
+              "audio",
+              "pdf"
+            ],
+            "output": [
+              "text"
+            ]
+          }
+        },
+        {
+          "id": "gemini-3.6-flash",
+          "name": "Gemini 3.6 Flash",
+          "limit": {
+            "context": 1048576,
+            "output": 65536
+          },
+          "cost": {
+            "input": 1.5,
+            "output": 7.5,
+            "cache_read": 0.15
+          },
+          "capabilities": {
+            "tool_call": true,
+            "reasoning": true,
+            "attachment": true,
+            "structured_output": true
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image",
+              "video",
+              "audio",
+              "pdf"
+            ],
+            "output": [
+              "text"
+            ]
+          }
+        },
+        {
+          "id": "gemini-3.5-flash",
+          "name": "Gemini 3.5 Flash",
+          "limit": {
+            "context": 1048576,
+            "output": 65536
+          },
+          "cost": {
+            "input": 1.5,
+            "output": 7.5,
+            "cache_read": 0.15
+          },
+          "capabilities": {
+            "tool_call": true,
+            "reasoning": true,
+            "attachment": true,
+            "structured_output": true
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image",
+              "video",
+              "audio",
+              "pdf"
+            ],
+            "output": [
+              "text"
+            ]
+          }
+        },
+        {
+          "id": "gemini-4-hydrogen",
+          "name": "Gemini 4 Hydrogen",
+          "limit": {
+            "context": 1048576,
+            "output": 65536
+          },
+          "cost": {
+            "input": 1.5,
+            "output": 7.5,
+            "cache_read": 0.075
+          },
+          "capabilities": {
+            "tool_call": true,
+            "reasoning": true,
+            "attachment": true,
+            "structured_output": true
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image",
+              "video",
+              "audio",
+              "pdf"
+            ],
+            "output": [
+              "text"
+            ]
+          }
+        },
+        {
+          "id": "gemini-flash-lite-latest",
+          "name": "Gemini Flash-Lite Latest",
+          "limit": {
+            "context": 1048576,
+            "output": 65536
+          },
+          "cost": {
+            "input": 0.3,
+            "output": 2.5,
+            "cache_read": 0.03
+          },
+          "capabilities": {
+            "tool_call": true,
+            "reasoning": true,
+            "attachment": true,
+            "structured_output": true
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image",
+              "video",
+              "audio",
+              "pdf"
+            ],
+            "output": [
+              "text"
+            ]
+          }
+        }
       ],
       "notes": "Free tier has per-project quotas and may use free prompts for product improvement",
       "verified_at": "2026-12-28",
@@ -180,7 +774,9 @@
       "tier": "free",
       "routed": true,
       "models": [
-        "openai-fast"
+        {
+          "id": "openai-fast"
+        }
       ],
       "notes": "TLS has been slow/intermittent; only in librewrap/free-fast (priority 4)",
       "verified_at": "2026-12-28",
@@ -193,9 +789,87 @@
       "tier": "free",
       "routed": true,
       "models": [
-        "qwen/qwen3.8-27b",
-        "openai/gpt-oss-20b",
-        "openai/gpt-oss-120b"
+        {
+          "id": "qwen/qwen3.8-27b",
+          "name": "Qwen3.8 27B",
+          "limit": {
+            "context": 131072,
+            "output": 16384
+          },
+          "cost": {
+            "input": 0.8,
+            "output": 4
+          },
+          "capabilities": {
+            "tool_call": true,
+            "reasoning": true,
+            "attachment": true,
+            "structured_output": true
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          }
+        },
+        {
+          "id": "openai/gpt-oss-20b",
+          "name": "GPT OSS 20B",
+          "limit": {
+            "context": 131072,
+            "output": 65536
+          },
+          "cost": {
+            "input": 0.17,
+            "output": 0.36,
+            "cache_read": 0.09
+          },
+          "capabilities": {
+            "tool_call": true,
+            "reasoning": true,
+            "attachment": false,
+            "structured_output": true
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          }
+        },
+        {
+          "id": "openai/gpt-oss-120b",
+          "name": "GPT OSS 120B",
+          "limit": {
+            "context": 131072,
+            "output": 65536
+          },
+          "cost": {
+            "input": 0.33,
+            "output": 0.71,
+            "cache_read": 0.17
+          },
+          "capabilities": {
+            "tool_call": true,
+            "reasoning": true,
+            "attachment": false,
+            "structured_output": true
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          }
+        }
       ],
       "notes": "Free developer tier is rate-limited; /models lists paid rates",
       "verified_at": "2026-12-28",
@@ -208,8 +882,62 @@
       "tier": "free",
       "routed": true,
       "models": [
-        "deepseek/deepseek-v4.1-flash-1214-free",
-        "z-ai/glm-5.3-flash-free"
+        {
+          "id": "deepseek/deepseek-v4.1-flash-1214-free",
+          "name": "DeepSeek V4.1 Flash 1214 (free)",
+          "limit": {
+            "context": 1000000,
+            "output": 384000
+          },
+          "cost": {
+            "input": 0,
+            "output": 0
+          },
+          "capabilities": {
+            "tool_call": true,
+            "reasoning": true,
+            "attachment": true,
+            "structured_output": true
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          }
+        },
+        {
+          "id": "z-ai/glm-5.3-flash-free",
+          "name": "GLM-5.3-Flash (free)",
+          "limit": {
+            "context": 1000000,
+            "output": 128000
+          },
+          "cost": {
+            "input": 0,
+            "output": 0
+          },
+          "capabilities": {
+            "tool_call": true,
+            "reasoning": true,
+            "attachment": true,
+            "structured_output": true
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image",
+              "video",
+              "pdf"
+            ],
+            "output": [
+              "text"
+            ]
+          }
+        }
       ],
       "notes": "Chat/tools verified; meta orcarouter/free returned 402 free_quota_exhausted and is not wired",
       "verified_at": "2026-12-28",
@@ -222,7 +950,9 @@
       "tier": "free",
       "routed": true,
       "models": [
-        "deepseek/deepseek-v4.1-flash-1214-free"
+        {
+          "id": "deepseek/deepseek-v4.1-flash-1214-free"
+        }
       ],
       "notes": "Low rate limit (observed 429 under burst); conservative guard 5/min",
       "verified_at": "2026-12-28",
@@ -235,8 +965,12 @@
       "tier": "free",
       "routed": true,
       "models": [
-        "glm-5.3-flash-free",
-        "mistral-medium-free"
+        {
+          "id": "glm-5.3-flash-free"
+        },
+        {
+          "id": "mistral-medium-free"
+        }
       ],
       "notes": "Chat/tools verified; /models exposes IDR PAYG metadata; verify the account stays on free tier",
       "verified_at": "2026-12-28",
@@ -249,10 +983,18 @@
       "tier": "free",
       "routed": true,
       "models": [
-        "nvidia/nemotron-3.5-super-vl:free",
-        "nvidia/nemotron-3.5-lightning:free",
-        "recursive/flint-v1.1:free",
-        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
+        {
+          "id": "nvidia/nemotron-3.5-super-vl:free"
+        },
+        {
+          "id": "nvidia/nemotron-3.5-lightning:free"
+        },
+        {
+          "id": "recursive/flint-v1.1:free"
+        },
+        {
+          "id": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
+        }
       ],
       "notes": "429 under probe bursts; conservative guard 6/min",
       "verified_at": "2026-12-28",

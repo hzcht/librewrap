@@ -37,7 +37,8 @@ succeeding.
 
 - 142.2M prompt tokens and 1.182M completion tokens across successful requests
   (120.3:1 input:output, ~110k prompt tokens per request).
-- Actual spend: 0.069 RUB; `unexpected_cost`: 0; silent paid fallback: 0.
+- Actual spend: 0.0156 RUB (one `deepseek-v4-pro` request on Dec 28);
+  `unexpected_cost`: 0; silent paid fallback: 0.
 - Equivalent spend at deepseek-v4-flash pricing: ~5,130 RUB.
 - Equivalent spend at deepseek-v4-pro pricing: ~22,340 RUB.
 - `cheap` and `premium` aliases had 0 requests during the measured process; the

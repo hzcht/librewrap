@@ -99,10 +99,10 @@ tasks:
   - id: os-keyring
     version: v0.11
     area: security
-    status: planned
+    status: done
     effort: M
-    summary: "api_key keyring:<ref> for Windows Credential Manager/macOS Keychain/Linux Secret Service, .env fallback."
-    verify: "go test ./internal/keyring ./cmd/librewrap -run Keyring"
+    summary: "api_key keyring:<ref> for Windows Credential Manager/macOS Keychain/Linux secret-tool, ${ENV}/.env fallback, doctor availability warning."
+    verify: "go test ./internal/keyring ./internal/config -run 'TestParseRef|TestResolveUses|TestKeyringReference'"
   - id: rendezvous-sticky
     version: v0.11
     area: routing
@@ -134,10 +134,10 @@ tasks:
   - id: models-dev-enrich
     version: v0.11
     area: distribution
-    status: planned
+    status: done
     effort: M
-    summary: "Offline catalog enrich from models.dev schema (context/capabilities/pricing)."
-    verify: "go test ./internal/config -run ModelsDev"
+    summary: "Offline catalog enrich from models.dev schema (context/capabilities/pricing) into providers.json v2."
+    verify: "go test ./internal/catalog -run TestEnrich"
   - id: client-examples
     version: v0.11
     area: distribution

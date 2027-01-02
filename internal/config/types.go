@@ -233,6 +233,7 @@ type Model struct {
 	UpstreamName          string            `yaml:"upstream_name"`
 	CostPer1MInput        float64           `yaml:"cost_per_1m_input"`
 	CostPer1MOutput       float64           `yaml:"cost_per_1m_output"`
+	CostPer1MCachedInput  float64           `yaml:"cost_per_1m_cached_input"`
 	ContextWindow         int               `yaml:"context_window"`
 	MaxOutputTokens       int               `yaml:"max_output_tokens"`
 	SupportsTools         *bool             `yaml:"supports_tools"`

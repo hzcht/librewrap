@@ -97,7 +97,7 @@ with 402 `budget_exhausted`.
 ## Field report - 6 days of real OpenCode traffic (Dec 27, 2026 - Jan 2, 2027)
 
 2,444 completed requests through the proxy, 21 providers configured, 13
-carrying load. The first three days were free-only (98.0%, 0.069 RUB); after
+carrying load. The first three days were almost free (98.0%, 0.016 RUB); after
 the free pools ran dry, the explicit cheap ladder took over.
 
 | Metric | Value |
@@ -106,7 +106,7 @@ the free pools ran dry, the explicit cheap ladder took over.
 | Rescued by pre-first-byte failover | **65 requests** (up to 14 attempts) |
 | Prompt tokens served on free tiers | **253.7M** (~110.7k per request, 178.5:1 input:output) |
 | Paid cheap escalation | 160 requests, 11.0M prompt + 67k completion tokens |
-| Actual spend | **47.70 RUB** (0.069 RUB first 3 days, 47.63 RUB after free pools dried) · unexpected_cost: 0 · silent paid fallback: 0 |
+| Actual spend | **47.70 RUB** (0.016 RUB first 3 days + 47.68 RUB in v0.9.3; log sum exact) · unexpected_cost: 0 · silent paid fallback: 0 |
 | Equivalent spend at deepseek-v4-flash pricing | ~9,330 RUB |
 | Equivalent spend at deepseek-v4-pro pricing | ~41,500 RUB |
 | Real upstream stream breaks (after first byte) | **12 / 2,444 = 0.5%** (0 in v0.9.3 process) |
@@ -193,6 +193,7 @@ go install github.com/hzcht/librewrap/cmd/librewrap@latest
 | `librewrap quotas` | Show provider quota windows, cooldowns and named budgets from `/stats` (marks budgets at `warn_at` with `WARN`) |
 | `librewrap savings` | Estimate saved money from free-tier tokens |
 | `librewrap drill [--tier cheap|local|all]` | In-process loopback drill of paid reserve→commit and the keyless local tier; never touches production config or ledger |
+| `librewrap catalog enrich --from models.dev.json [--feed docs/providers.json] [--out path]` | Offline enrich the dated provider feed with context/capabilities/pricing metadata from a local models.dev snapshot; no network |
 | `librewrap stop` / `restart` | Graceful stop or detached restart via PID file |
 
 ## OpenCode setup
@@ -264,7 +265,9 @@ model. The local alias is never added to a free pool automatically.
   (default), `downgrade` with `downgrade_to: <alias>` (routes to a cheaper
   non-`explicit_only` alias, headers `X-Librewrap-Downgraded-From/To`) or `warn`
   (allows the request with `X-Warning`). Ledger schema v3 stores int64 1/10000
-  currency units and migrates v2 float ledgers on load.
+  currency units and migrates v2 float ledgers on load. Optional per-model
+  `cost_per_1m_cached_input` discounts local cost calculation for cached prompt
+  tokens; reservation still uses full input price as an upper bound.
 - **Paid tiers stay explicit.** Zero-cost pools reject paid models unless the
   alias binds a named budget; paid direct aliases require `budget_guard_enforced`
   or a named budget. `premium` is `explicit_only` and is never in a ladder.
@@ -284,6 +287,11 @@ model. The local alias is never added to a free pool automatically.
   `max_cooldown_sec`, and apply downward jitter (`pool_health.jitter`, default
   0.2). Proactive RPM/RPD limits skip over-limit candidates; `Retry-After`/reset
   markers and provider-wide quota/key cooldowns are exposed in `/stats.provider_usage`.
+- **Secrets and keyring.** API keys may stay as `${ENV}` references (`--env-file
+  .env` fallback) or use `keyring:service/account` references resolved from the
+  OS credential store (Windows Credential Manager, macOS Keychain, Linux
+  `secret-tool`); config files keep only references. `doctor` warns when the
+  keyring backend is unavailable.
 - **Token estimates and privacy.** Preflight input estimates use the LLM0
   message-framing formula `sum(len(role) + len(content) + 4) / 4` with a raw-body
   fallback. Persisted state, ledger and recent-request schemas are checked by
@@ -318,7 +326,7 @@ model. The local alias is never added to a free pool automatically.
 | `GET /healthz` | `{"status":"ok","service":"librewrap","version":"0.9.3",...}` |
 | `GET /v1/models` | Aliases with `context_length` and `max_output_tokens` |
 | `POST /v1/chat/completions` | Raw JSON pass-through; SSE streaming supported |
-| `GET /stats` | Counters, cooldowns, named budgets, provider usage and rate hints, per-key daily usage (`key_usage`), stream-break causes, cached tokens, sticky sources, reload status, recent 50 requests |
+| `GET /stats` | Counters, cooldowns, named budgets, provider usage and rate hints, per-key daily usage (`key_usage`), stream-break causes, cached/fresh prompt tokens, policy blocks (`policy_blocked_total`), cancelled cost (`cancelled_cost_total`), sticky sources, reload status, recent 50 requests |
 | `GET /metrics` | Prometheus text metrics for counters, cooldowns, key pools, budgets, provider quotas, stream-break causes, client-cancel ratio and top-1 concentration; loopback or bearer like `/stats` |
 | `POST /admin/reload` / `POST /admin/shutdown` | Hot reload or graceful stop; loopback or bearer |
 
@@ -331,7 +339,9 @@ Errors use the OpenAI API error format
 `invalid_json`/`invalid_body`/`context_length_exceeded`/`no_tools_capable_model`/
 `provider_filtered_out`, 401 `invalid_api_key`, 402
 `budget_exhausted`/`payment_required`, 403 `forbidden`, 404 `model_not_found`,
-429 `free_pool_exhausted`, 502 `upstream_unavailable`.
+429 `free_pool_exhausted`, 502 `upstream_unavailable`. Named-budget 402 responses
+include `Retry-After` until the binding day/month rollover,
+`X-Librewrap-Next-Reset`, and spent/cap details in the error message.
 
 Per-request routing headers are never persisted: `X-Librewrap-Only-Providers` and
 `X-Librewrap-Exclude-Providers` take comma-separated provider names, and

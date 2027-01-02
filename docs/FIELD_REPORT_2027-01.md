@@ -37,6 +37,11 @@ Current v0.9.3 process (311 requests, 284 × 200 = 91.3%):
 18 × 429 `free_pool_exhausted`, 5 × 502 `upstream_unavailable`,
 4 × 402 `budget_exhausted`; 32 retried, 9 rescued, max 8 attempts.
 
+Attempt distribution: before 2027-01-01 UTC, 1,638 requests averaged 1.11
+attempts (73 retried, 51 rescued, max 14); since Jan 1 UTC, 806 requests
+averaged 1.13 attempts (37 retried, 14 rescued, max 8; 4 policy blocks at 0
+attempts). The dead free pool did not increase average attempts.
+
 ## Tokens and cost
 
 Full window, successful requests:
@@ -46,11 +51,12 @@ Full window, successful requests:
 - Free tiers: 253.7M prompt + 1.416M completion tokens (255.1M total).
 - Paid cheap escalation: 11.0M prompt + 67k completion tokens across 160
   requests (159 × `redmadrouter/qwen3.7-flash`, 1 × `redmadrouter/deepseek-v4-pro`).
-- Actual spend: **47.70 RUB** — 0.069 RUB during the first free-only three days,
-  then 47.63 RUB of explicit cheap escalation after free pools dried up.
-- Equivalent spend at `deepseek-flash` pricing: ~9,330 RUB; at
-  `deepseek-v4-pro` pricing: ~41,500 RUB. `unexpected_cost`: 0; silent paid
-  fallback: 0.
+- Actual spend: **47.6986 RUB** — 0.0156 RUB on Dec 28 (one `deepseek-v4-pro`
+  call) plus 47.6830 RUB in the v0.9.3 process; the two log windows add up
+  exactly, with no ledger drift.
+- Equivalent spend at `deepseek-flash` pricing: ~9,330 RUB (~196×); at
+  `deepseek-v4-pro` pricing: ~41,500 RUB (~870×). `unexpected_cost`: 0; silent
+  paid fallback: 0.
 
 v0.9.3 process (284 successful requests):
 
@@ -58,8 +64,12 @@ v0.9.3 process (284 successful requests):
   prompt tokens per request).
 - Free tiers 14.14M prompt + 46.5k completion tokens; paid cheap 10.99M prompt
   + 67.1k completion tokens for **47.68 RUB**.
-- Cached prompt tokens: **20.92M = 83.2%** of all prompt tokens
-  (`requesty` 95.9% cached, `redmadrouter` 75.8% cached).
+- Prompt decomposition: **cached_prompt_tokens is a subset of prompt_tokens**
+  (OpenAI semantics), not additive. Denominator for cache share is total 25.14M
+  prompt tokens (14.14M free + 10.99M paid): **20.92M cached = 83.2%**, fresh
+  input = **4.22M = 16.8%**. By provider: `requesty` 10.88M/11.35M cached
+  (95.9%), `redmadrouter` 8.33M/10.99M (75.8%), `heli` 0.63M/1.34M (46.8%),
+  `zveno` 1.07M/1.42M (75.8%).
 - `bad_tool_json`: 0; `bad_tool_delta`: 0; `unexpected_cost`: 0.
 
 ## Budget Guard
@@ -71,10 +81,11 @@ v0.9.3 process (284 successful requests):
   with `attempts: 0`: the 30 RUB daily cap was not yet actually spent, but the
   upper-bound reservation estimate would have crossed it, so the guard failed
   closed before calling upstream.
-- Conclusion: Budget Guard prevented silent over-cap spending and did not
-  reject anything after the daily reserve window reset. Clients should send
+- The 402 response now includes `Retry-After` until the binding day/month
+  boundary, `X-Librewrap-Next-Reset`, and spent/cap details in the error body.
+  Budget Guard prevented silent over-cap spending; clients should still send
   explicit `max_tokens`/`max_completion_tokens` to keep the reservation
-  estimate tight; `on_cap: downgrade | warn` from v0.10 covers the same
+  estimate tight, and v0.10 `on_cap: downgrade | warn` covers the same
   mid-session cap scenario more softly.
 
 ## Latency
@@ -122,29 +133,41 @@ v0.9.3 process shows the free-pool shift: `redmadrouter` 159 (56.0%),
 - v0.9.3 process: **0 real stream breaks**, 74 client cancellations (23.8% of
   311 requests; 65 on `requesty`, 9 on `heli`), `stream_breaks_total`: 0,
   `client_cancels_total`: 74. These are normal OpenCode stop/cancel behavior,
-  not failures.
+  not failures. All 74 cancels were on zero-cost providers, so
+  `cancelled_cost_total = 0 RUB`; `redmadrouter/qwen3.7-flash` had 0 cancels.
+  The metric is now persisted for future paid-tier cancel cost.
+- Policy vs upstream split: of 311 v0.9.3 requests, 284 succeeded (91.3%),
+  23 failed upstream (18 × 429 + 5 × 502 = 7.4%) and 4 were policy-blocked
+  (402 `budget_exhausted`). Excluding policy blocks, upstream success was
+  284 / 307 = 92.5%. `/stats.policy_blocked_total` and
+  `librewrap_policy_blocked_total` now separate policy blocks from upstream
+  failures.
 - One broken tool-call JSON historically; none in v0.9.3 (`bad_tool_json`: 0,
   `bad_tool_delta`: 0).
 
 ## Conclusions
 
 1. **Free-tier capacity is now the bottleneck, not proxy reliability.** The
-   first three days were 98.0% successful for 0.069 RUB; by Jan 1 the free
+   first three days were 98.0% successful for 0.016 RUB; by Jan 1 the free
    pools were mostly dry and the explicit cheap ladder carried 56% of
    successes for 47.7 RUB. Warm reserves and catalog freshness matter more
    than adding retry complexity.
 2. **Budget Guard works and is fail-closed.** It stopped 4 requests on the
    30 RUB daily cap by reservation estimate (actual spend 26.69 RUB), kept
-   `unexpected_cost` at 0 and never fell back to paid silently. Lower
+   `unexpected_cost` at 0 and never fell back to paid silently. The 402 now
+   gives a concrete `Retry-After`/reset schedule and spent/cap details. Lower
    reservation with client `max_tokens`; use v0.10 `on_cap: downgrade | warn`
    when a hard stop is too blunt.
-3. **Prompt caching is the biggest efficiency lever.** 83.2% of v0.9.3 prompt
-   tokens were cache hits, so sticky/session affinity and cache-friendly
-   routing pay off more than raw throughput.
-4. **Cancellations dominate stream warnings.** 74 client stops vs 0 real
-   upstream breaks in v0.9.3 (330 vs 12 in the full window). Treat client
-   cancels separately from stream-break retries; watch paid-provider tail
-   latency (p95 TTFT 8.61 s vs 5.53 s) and expose `max_ttft_sec`.
+3. **Prompt caching is the biggest efficiency lever.** 83.2% of total prompt
+   tokens (20.92M of 25.14M) were cache hits, so byte-stable pass-through,
+   sticky/session affinity and cache-friendly routing pay off more than raw
+   throughput. Escalation changes provider cache, so estimate/route should
+   eventually price the cold-prefix cost of escalation.
+4. **Cancellations dominate stream warnings, but cost 0 RUB here.** 74 client
+   stops vs 0 real upstream breaks in v0.9.3 (330 vs 12 in the full window),
+   all on free providers; `cancelled_cost_total = 0`. Treat client cancels
+   separately from stream-break retries; watch paid-provider tail latency
+   (p95 TTFT 8.61 s vs 5.53 s) and expose `max_ttft_sec`.
 5. **Quality signals stayed clean:** 0 bad tool deltas/JSON and 0 unexpected
    cost in the v0.9.3 process; 4 provider quota markers (`quota_exhausted`).
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -35,6 +36,7 @@ type requestLog struct {
 	chosen             candidate
 	promptTokens       *int
 	completionTokens   *int
+	cachedPromptTokens int64
 	cost               float64
 	status             int
 	errorCode          string
@@ -211,7 +213,7 @@ func (s *Server) reserveBudget(st *serverState, w http.ResponseWriter, alias *co
 					}
 				}
 			}
-			s.writeNamedBudgetDenied(w, st, alias.Budget)
+			s.writeNamedBudgetDenied(w, st, alias.Budget, est)
 			return reserveResult{budget: alias.Budget}
 		}
 		if onCap == config.BudgetOnCapWarn {
@@ -241,11 +243,24 @@ func (s *Server) reserveBudget(st *serverState, w http.ResponseWriter, alias *co
 	return reserveResult{reserved: est, ok: true}
 }
 
-func (s *Server) writeNamedBudgetDenied(w http.ResponseWriter, st *serverState, budgetName string) {
+func (s *Server) writeNamedBudgetDenied(w http.ResponseWriter, st *serverState, budgetName string, estimate float64) {
 	lim := st.cfg.BudgetGuard.OnLimitExceeded
 	msg := fmt.Sprintf("Budget %q: daily/monthly limit reached. Switch to a lower tier or wait for reset.", budgetName)
 	if lim.Message != "" && !strings.Contains(lim.Message, "Budget Guard") {
 		msg = lim.Message
+	}
+	if status, ok := s.guard.NamedStatus(budgetName); ok {
+		msg += fmt.Sprintf(" spent %.2f/%.2f daily, %.2f/%.2f monthly %s",
+			status.SpentToday, status.DailyLimit, status.SpentMonth, status.MonthlyLimit, status.Currency)
+	}
+	if reset, ok := s.guard.ResetAfterNamed(budgetName, estimate); ok && reset > 0 {
+		sec := int(math.Ceil(reset.Seconds()))
+		if sec < 1 {
+			sec = 1
+		}
+		w.Header().Set("Retry-After", strconv.Itoa(sec))
+		setNextResetHeader(w, sec)
+		msg += fmt.Sprintf("; resets at %s", time.Now().Add(reset).Format(time.RFC3339))
 	}
 	writeAPIError(w, lim.HTTPStatus, lim.ErrorType, "budget_exhausted", msg)
 }
@@ -319,10 +334,14 @@ func (s *Server) finishChat(st *serverState, logger *slog.Logger, start time.Tim
 	actual := actualCost(prov, res, mdl, promptToks, completionToks)
 	s.commitChatBudget(plan, requestID, actual, logger)
 	s.recordOutcome(st, start, requestID, plan, res, promptToks, completionToks, actual)
+	cachedToks := res.usage.cachedPromptTokens()
+	if res.streamBreakCause == "client_cancel" {
+		s.stats.recordCancelledCost(plan.aliasName, res.chosen.provider, actual)
+	}
 	s.stats.recordProviderUsage(res.chosen.provider, promptToks, completionToks, actual)
 	s.stats.recordKeyUsage(res.chosen.provider, res.keyIdx, promptToks, completionToks, actual)
 	s.stats.recordProviderTTFT(res.chosen.provider, res.ttftMS)
-	s.stats.recordCachedTokens(plan.aliasName, res.chosen.provider, res.usage.cachedPromptTokens())
+	s.stats.recordCachedTokens(plan.aliasName, res.chosen.provider, cachedToks)
 
 	if plan.alias.Type == "pool" && mdl != nil && !mdl.Paid() && res.usage != nil && res.usage.Cost != nil && *res.usage.Cost > 0 {
 		amount := *res.usage.Cost
@@ -356,7 +375,7 @@ func (s *Server) finishChat(st *serverState, logger *slog.Logger, start time.Tim
 	s.logRequest(st, logger, start, requestLog{
 		requestID: requestID, alias: plan.aliasName, stream: plan.stream,
 		attempts: res.attempts, chosen: res.chosen,
-		promptTokens: &promptToks, completionTokens: &completionToks, cost: actual, status: res.status,
+		promptTokens: &promptToks, completionTokens: &completionToks, cachedPromptTokens: int64(cachedToks), cost: actual, status: res.status,
 		ttftMS: res.ttftMS, badToolJSON: res.badToolCalls, badToolDelta: res.badToolDeltas, route: res.route,
 		streamBreak: res.streamBreak, streamBreakCause: res.streamBreakCause,
 		lastErrorClass: res.lastErrorClass, lastUpstreamStatus: res.lastUpstreamStatus,
@@ -366,14 +385,19 @@ func (s *Server) finishChat(st *serverState, logger *slog.Logger, start time.Tim
 func (s *Server) recordOutcome(st *serverState, start time.Time, requestID string, plan chatPlan, res attemptResult, promptToks, completionToks int, cost float64) {
 	s.stats.recordRequestDetail(plan.aliasName, res.attempts, res.success, res.status, res.errorCode,
 		promptToks, completionToks, cost, res.ttftMS, 0)
+	cached := int64(res.usage.cachedPromptTokens())
+	fresh := int64(promptToks) - cached
+	if fresh < 0 {
+		fresh = 0
+	}
 	s.stats.recordRecent(recentRequest{
 		TS: time.Now().UTC().Format(time.RFC3339), RequestID: requestID,
 		Alias: plan.aliasName, Provider: res.chosen.provider, Model: res.chosen.model,
 		Attempts: res.attempts, Status: res.status, ErrorCode: res.errorCode,
 		TTFTMS: res.ttftMS, DurationMS: time.Since(start).Milliseconds(),
 		PromptTokens: int64(promptToks), CompletionTokens: int64(completionToks),
-		CachedPromptTokens: int64(res.usage.cachedPromptTokens()),
-		Cost:               cost, Route: res.route, StreamBreak: res.streamBreak,
+		CachedPromptTokens: cached, FreshPromptTokens: fresh,
+		Cost: cost, Route: res.route, StreamBreak: res.streamBreak,
 		StreamBreakCause: res.streamBreakCause, BadToolDelta: res.badToolDeltas,
 	})
 }
@@ -426,7 +450,12 @@ func (s *Server) logRequest(st *serverState, logger *slog.Logger, start time.Tim
 		attrs = append(attrs, "ttft_ms", entry.ttftMS)
 	}
 	if st.cfg.Logging.LogTokensCount && entry.promptTokens != nil && entry.completionTokens != nil {
-		attrs = append(attrs, "prompt_tokens", *entry.promptTokens, "completion_tokens", *entry.completionTokens)
+		fresh := int64(*entry.promptTokens) - entry.cachedPromptTokens
+		if fresh < 0 {
+			fresh = 0
+		}
+		attrs = append(attrs, "prompt_tokens", *entry.promptTokens, "completion_tokens", *entry.completionTokens,
+			"cached_prompt_tokens", entry.cachedPromptTokens, "fresh_prompt_tokens", fresh)
 	}
 	if st.cfg.Logging.LogSpending && entry.cost > 0 {
 		attrs = append(attrs, "cost", entry.cost, "currency", st.cfg.BudgetGuard.Currency)

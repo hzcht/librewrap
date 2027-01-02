@@ -55,6 +55,9 @@ type cliOptions struct {
 	routeFile        string
 	routeJSON        bool
 	drillTier        string
+	catalogFrom      string
+	catalogFeed      string
+	catalogOut       string
 }
 
 func main() {
@@ -86,6 +89,8 @@ func runWithOutput(args []string, stdout, stderr io.Writer) error {
 		return restartCommand(opts, stdout)
 	case "drill":
 		return runDrill(stdout, opts.drillTier)
+	case "catalog":
+		return runCatalog(stdout, opts)
 	}
 	if opts.envPath != "" {
 		if err := envfile.Load(opts.envPath); err != nil {
@@ -169,6 +174,8 @@ func parseFlags(args []string) (cliOptions, error) {
 			return parseSimpleFlags("savings", args[1:])
 		case "drill":
 			return parseDrillFlags(args[1:])
+		case "catalog":
+			return parseCatalogFlags(args[1:])
 		case "serve":
 			fs := flag.NewFlagSet("librewrap serve", flag.ContinueOnError)
 			var opts cliOptions
@@ -213,6 +220,21 @@ func parseDrillFlags(args []string) (cliOptions, error) {
 	opts := cliOptions{command: "drill", drillTier: "all"}
 	fs.StringVar(&opts.drillTier, "tier", "all", "drill tier: cheap, local or all")
 	if err := fs.Parse(args); err != nil {
+		return cliOptions{}, err
+	}
+	return opts, nil
+}
+
+func parseCatalogFlags(args []string) (cliOptions, error) {
+	if len(args) == 0 || args[0] != "enrich" {
+		return cliOptions{}, errors.New("catalog requires subcommand: enrich")
+	}
+	fs := flag.NewFlagSet("librewrap catalog enrich", flag.ContinueOnError)
+	opts := cliOptions{command: "catalog", catalogFeed: "docs/providers.json"}
+	fs.StringVar(&opts.catalogFrom, "from", "", "local models.dev api.json snapshot path")
+	fs.StringVar(&opts.catalogFeed, "feed", "docs/providers.json", "provider feed JSON to enrich")
+	fs.StringVar(&opts.catalogOut, "out", "", "output path (default stdout)")
+	if err := fs.Parse(args[1:]); err != nil {
 		return cliOptions{}, err
 	}
 	return opts, nil

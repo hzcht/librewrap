@@ -99,7 +99,7 @@ OpenCode-native настройка.
 ## Полевой отчёт — 6 дней реального трафика OpenCode (27 декабря 2026 – 2 января 2027)
 
 2444 завершённых запроса через прокси, 21 провайдер настроен, 13 несут нагрузку.
-Первые три дня прошли только на бесплатных тирах (98,0%, 0,069 ₽); после
+Первые три дня прошли почти бесплатно (98,0%, 0,016 ₽); после
 исчерпания бесплатных пулов включилась явная лестница cheap.
 
 | Метрика | Значение |
@@ -108,7 +108,7 @@ OpenCode-native настройка.
 | Спасено failover’ом до первого байта | **65 запросов** (до 14 попыток) |
 | Prompt-токенов обслужено на бесплатных тирах | **253,7 млн** (~110,7k на запрос, 178,5:1 вход:выход) |
 | Платная эскалация cheap | 160 запросов, 11,0 млн prompt + 67k completion токенов |
-| Фактические траты | **47,70 ₽** (0,069 ₽ первые 3 дня, 47,63 ₽ после исчерпания free) · unexpected_cost: 0 · silent paid fallback: 0 |
+| Фактические траты | **47,70 ₽** (0,016 ₽ первые 3 дня + 47,68 ₽ в v0.9.3; сумма логов сходится) · unexpected_cost: 0 · silent paid fallback: 0 |
 | Эквивалент по цене deepseek-v4-flash | ~9 330 ₽ |
 | Эквивалент по цене deepseek-v4-pro | ~41 500 ₽ |
 | Реальные обрывы потока после первого байта | **12 / 2444 = 0,5%** (0 в процессе v0.9.3) |
@@ -195,6 +195,7 @@ go install github.com/hzcht/librewrap/cmd/librewrap@latest
 | `librewrap quotas` | Окна квот провайдеров, cooldown и именованные бюджеты из `/stats` (помечает бюджеты на `warn_at` как `WARN`) |
 | `librewrap savings` | Оценка экономии по токенам, обслуженным бесплатно |
 | `librewrap drill [--tier cheap|local|all]` | Внутренняя loopback-проверка цепочки reserve→commit платного тира и локального тира без ключа; не трогает рабочие конфиг и ledger |
+| `librewrap catalog enrich --from models.dev.json [--feed docs/providers.json] [--out path]` | Офлайн-обогащение фида провайдеров метаданными context/capabilities/pricing из локального снимка models.dev; без сети |
 | `librewrap stop` / `restart` | Корректная остановка или перезапуск через PID-файл |
 
 ## Подключение OpenCode
@@ -267,7 +268,9 @@ Tool calling и лимиты контекста зависят от скачан
   (по умолчанию), `downgrade` с `downgrade_to: <alias>` (перевод на более дешёвый
   не-`explicit_only` алиас, заголовки `X-Librewrap-Downgraded-From/To`) или `warn`
   (запрос проходит с `X-Warning`). Ledger v3 хранит int64 в единицах 1/10000
-  валюты и мигрирует v2-float ledger при загрузке.
+  валюты и мигрирует v2-float ledger при загрузке. Необязательное поле модели
+  `cost_per_1m_cached_input` учитывает скидку на кэшированные prompt-токены в
+  локальном расчёте стоимости; резерв по-прежнему оценивается по полной цене входа.
 - **Платные тиры только явно.** Бесплатные пулы не принимают платные модели,
   если алиас не привязан к именованному бюджету; платным direct-алиасам нужен
   `budget_guard_enforced` или именованный бюджет. `premium` помечен `explicit_only`
@@ -290,6 +293,11 @@ Tool calling и лимиты контекста зависят от скачан
   (`pool_health.jitter`, по умолчанию 0.2). Проактивные лимиты RPM/RPD
   пропускают перегруженных кандидатов; `Retry-After`/reset-маркеры и cooldown
   провайдера при квоте или 401/403 видны в `/stats.provider_usage`.
+- **Секреты и keyring.** API-ключи могут оставаться `${ENV}`-ссылками (fallback
+  через `--env-file .env`) или использовать ссылки `keyring:service/account`
+  из ОС-хранилища (Windows Credential Manager, macOS Keychain, Linux
+  `secret-tool`); в конфиге хранятся только ссылки. `doctor` предупреждает,
+  если keyring-бэкенд недоступен.
 - **Оценка токенов и приватность.** Предварительная оценка входа использует
   формулу фрейминга сообщений LLM0 `sum(len(role) + len(content) + 4) / 4` с
   запасным вариантом по сырому телу. Схемы state, ledger и recent-запросов
@@ -324,7 +332,7 @@ Tool calling и лимиты контекста зависят от скачан
 | `GET /healthz` | `{"status":"ok","service":"librewrap","version":"0.9.3",...}` |
 | `GET /v1/models` | Алиасы с `context_length` и `max_output_tokens` |
 | `POST /v1/chat/completions` | Прозрачная передача JSON; поддерживается SSE |
-| `GET /stats` | Счётчики, cooldown, именованные бюджеты, лимиты и rate-hints провайдеров, суточное использование по ключам (`key_usage`), причины обрывов потока, кэшированные токены, sticky-источники, статус reload, последние 50 запросов |
+| `GET /stats` | Счётчики, cooldown, именованные бюджеты, лимиты и rate-hints провайдеров, суточное использование по ключам (`key_usage`), причины обрывов потока, кэшированные/свежие prompt-токены, политические отказы (`policy_blocked_total`), стоимость отменённых запросов (`cancelled_cost_total`), sticky-источники, статус reload, последние 50 запросов |
 | `GET /metrics` | Метрики Prometheus: счётчики, cooldown, пулы ключей, бюджеты, квоты провайдеров, причины обрывов, client-cancel ratio и top-1 концентрация; доступ как у `/stats` (loopback или bearer) |
 | `POST /admin/reload` / `POST /admin/shutdown` | Горячая перезагрузка или корректная остановка; loopback или bearer |
 
@@ -337,7 +345,9 @@ Tool calling и лимиты контекста зависят от скачан
 `invalid_json`/`invalid_body`/`context_length_exceeded`/`no_tools_capable_model`/
 `provider_filtered_out`, 401 `invalid_api_key`, 402
 `budget_exhausted`/`payment_required`, 403 `forbidden`, 404 `model_not_found`,
-429 `free_pool_exhausted`, 502 `upstream_unavailable`.
+429 `free_pool_exhausted`, 502 `upstream_unavailable`. Ответы 402 по именованному
+бюджету содержат `Retry-After` до границы дня/месяца, `X-Librewrap-Next-Reset`
+и потраченный лимит/кап в тексте ошибки.
 
 Per-request заголовки маршрутизации не сохраняются: `X-Librewrap-Only-Providers` и
 `X-Librewrap-Exclude-Providers` принимают имена провайдеров через запятую, а

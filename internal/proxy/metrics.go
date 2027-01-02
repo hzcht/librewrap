@@ -56,6 +56,21 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	p.sample("librewrap_stream_breaks_real_total", "", float64(streamBreaks))
 	p.header("librewrap_cached_prompt_tokens_total", "Prompt tokens reported as cache hits by upstream usage.", "counter")
 	p.sample("librewrap_cached_prompt_tokens_total", "", float64(extras.CachedPromptTokensTotal))
+	var promptTotal, cachedTotal int64
+	for _, c := range providers {
+		promptTotal += c.PromptTokens
+		cachedTotal += c.CachedPromptTokens
+	}
+	freshTotal := promptTotal - cachedTotal
+	if freshTotal < 0 {
+		freshTotal = 0
+	}
+	p.header("librewrap_fresh_prompt_tokens_total", "Prompt tokens not reported as cache hits (prompt_tokens minus cached_prompt_tokens).", "counter")
+	p.sample("librewrap_fresh_prompt_tokens_total", "", float64(freshTotal))
+	p.header("librewrap_policy_blocked_total", "Requests denied by local policy (budget caps), not upstream failures.", "counter")
+	p.sample("librewrap_policy_blocked_total", "", float64(extras.PolicyBlockedTotal))
+	p.header("librewrap_cancelled_cost_total", "Reported upstream cost of successful requests cancelled by the client.", "counter")
+	p.sample("librewrap_cancelled_cost_total", labelSet("currency", currency), extras.CancelledCostTotal)
 	p.header("librewrap_sticky_source_total", "Sticky session key resolutions by source.", "counter")
 	for _, source := range sortedMapKeys(extras.StickySources) {
 		p.sample("librewrap_sticky_source_total", labelSet("source", source), float64(extras.StickySources[source]))
@@ -159,6 +174,15 @@ func writeCounterMetrics(p *promWriter, prefix, labelName string, m map[string]c
 		{"_prompt_tokens_total", "Prompt tokens.", func(c counters) float64 { return float64(c.PromptTokens) }, false},
 		{"_completion_tokens_total", "Completion tokens.", func(c counters) float64 { return float64(c.CompletionTokens) }, false},
 		{"_cached_prompt_tokens_total", "Prompt tokens reported as cache hits.", func(c counters) float64 { return float64(c.CachedPromptTokens) }, false},
+		{"_fresh_prompt_tokens_total", "Prompt tokens not reported as cache hits.", func(c counters) float64 {
+			fresh := c.PromptTokens - c.CachedPromptTokens
+			if fresh < 0 {
+				fresh = 0
+			}
+			return float64(fresh)
+		}, false},
+		{"_policy_blocked_total", "Requests denied by local budget policy.", func(c counters) float64 { return float64(c.PolicyBlocked) }, false},
+		{"_cancelled_cost_total", "Reported upstream cost of requests cancelled by the client.", func(c counters) float64 { return c.CancelledCost }, true},
 		{"_cost_total", "Reported upstream cost in ledger currency.", func(c counters) float64 { return c.Cost }, true},
 		{"_rate_limits_total", "429 rate-limit responses.", func(c counters) float64 { return float64(c.RateLimits) }, false},
 		{"_ttft_seconds_sum", "Sum of time-to-first-token in seconds.", func(c counters) float64 { return float64(c.TTFTSumMS) / 1000 }, false},

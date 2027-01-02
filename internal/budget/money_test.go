@@ -25,7 +25,7 @@ func TestLedgerV2MigratesToIntegerUnits(t *testing.T) {
 	if err := os.WriteFile(path, []byte(payload), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	fixed := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	now := time.Now().UTC()
 	g, err := New(Options{
 		StoragePath: path, Currency: "RUB", DayBoundary: "utc",
 		Budgets: map[string]BudgetConfig{
@@ -51,11 +51,11 @@ func TestLedgerV2MigratesToIntegerUnits(t *testing.T) {
 	if nl == nil {
 		t.Fatal("migrated named budget missing")
 	}
-	if nl.Day.Key != fixed.Format(dayLayout) || nl.Day.Spent != toUnits(2) {
-		t.Fatalf("reconciled day ledger = %+v", nl.Day)
+	if nl.Day.Key != now.Format(dayLayout) || nl.Day.Spent != toUnits(2) {
+		t.Fatalf("reconciled day ledger = %+v (want key %s)", nl.Day, now.Format(dayLayout))
 	}
-	if nl.Month.Key != fixed.Format(monthLayout) || nl.Month.Spent != toUnits(2) {
-		t.Fatalf("reconciled month ledger = %+v", nl.Month)
+	if nl.Month.Key != now.Format(monthLayout) || nl.Month.Spent != toUnits(2) {
+		t.Fatalf("reconciled month ledger = %+v (want key %s)", nl.Month, now.Format(monthLayout))
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {

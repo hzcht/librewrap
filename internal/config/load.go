@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/hzcht/librewrap/internal/keyring"
 )
 
 var envRefPattern = regexp.MustCompile(`^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$`)
@@ -77,14 +79,14 @@ func expandSecrets(cfg *Config, lookup Lookup) error {
 			return fmt.Errorf("provider %q: empty definition", name)
 		}
 		if p.APIKey != "" {
-			val, err := expandEnvRef(p.APIKey, lookup)
+			val, err := expandSecretRef(p.APIKey, lookup)
 			if err != nil {
 				return fmt.Errorf("provider %q: %w", name, err)
 			}
 			p.APIKey = val
 		}
 		for i, raw := range p.APIKeys {
-			val, err := expandEnvRef(raw, lookup)
+			val, err := expandSecretRef(raw, lookup)
 			if err != nil {
 				return fmt.Errorf("provider %q: api_keys[%d]: %w", name, i, err)
 			}
@@ -92,7 +94,7 @@ func expandSecrets(cfg *Config, lookup Lookup) error {
 		}
 	}
 	if cfg.Server.APIKey != "" {
-		val, err := expandEnvRef(cfg.Server.APIKey, lookup)
+		val, err := expandSecretRef(cfg.Server.APIKey, lookup)
 		if err != nil {
 			return fmt.Errorf("server.api_key: %w", err)
 		}
@@ -123,10 +125,21 @@ func expandOptionalEnvRef(ref string, lookup Lookup) (string, error) {
 	return expandEnvRef(ref, lookup)
 }
 
+func expandSecretRef(ref string, lookup Lookup) (string, error) {
+	if keyring.IsRef(ref) {
+		val, err := keyring.Resolve(ref)
+		if err != nil {
+			return "", err
+		}
+		return val, nil
+	}
+	return expandEnvRef(ref, lookup)
+}
+
 func expandEnvRef(ref string, lookup Lookup) (string, error) {
 	m := envRefPattern.FindStringSubmatch(ref)
 	if m == nil {
-		return "", errors.New("must be an environment reference like ${ENV_VAR}")
+		return "", errors.New("must be an environment reference like ${ENV_VAR} or keyring:service/account")
 	}
 	val, ok := lookup(m[1])
 	if !ok || val == "" {

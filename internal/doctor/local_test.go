@@ -1,29 +1,30 @@
 package doctor
 
 import (
-	"context"
-	"net/http"
-	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/hzcht/librewrap/internal/config"
 )
 
-func TestLocalProviderDoctorOmitsEmptyAuthorization(t *testing.T) {
-	authHeader := "unset"
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		authHeader = r.Header.Get("Authorization")
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"data":[]}`))
-	}))
-	defer srv.Close()
+func TestLocalTierWarnings(t *testing.T) {
 	cfg := &config.Config{
 		Providers: map[string]*config.Provider{
-			"local": {BaseURL: srv.URL + "/v1", Runtime: "ollama", TimeoutSec: 5},
+			"ollama": {Runtime: "ollama"},
 		},
 	}
-	check := checkProvider(context.Background(), cfg, "local", cfg.Providers["local"])
-	if !check.OK || authHeader != "" {
-		t.Fatalf("local check ok=%v auth=%q note=%q", check.OK, authHeader, check.Note)
+	got := strings.Join(localTierWarnings(cfg), "\n")
+	if !strings.Contains(got, "local tier configured but not referenced") || !strings.Contains(got, "ollama (ollama)") {
+		t.Fatalf("unused local warning = %q", got)
+	}
+	cfg.Aliases = map[string]*config.Alias{
+		"librewrap/local": {Type: "pool", Pool: []config.PoolEntry{{Provider: "ollama", Model: "qwen"}}},
+	}
+	got = strings.Join(localTierWarnings(cfg), "\n")
+	if !strings.Contains(got, "local tier available") || !strings.Contains(got, "drill --tier local") {
+		t.Fatalf("used local warning = %q", got)
+	}
+	if got := localTierWarnings(&config.Config{}); len(got) != 0 {
+		t.Fatalf("no local provider warning = %v", got)
 	}
 }

@@ -46,6 +46,23 @@ versions track `buildVersion` in `cmd/librewrap/main.go`.
   not cut off before their first content/tool token.
 - Periodic budget reconciliation rebuilds in-memory reservations from durable
   pending entries and logs drift (in addition to startup crash reconciliation).
+- Named-budget 402 responses now include `Retry-After` until the binding
+  day/month rollover, `X-Librewrap-Next-Reset`, and spent/cap details.
+- Request logs/events decompose usage into `fresh_prompt_tokens` and
+  `cached_prompt_tokens` (cached is a subset of prompt tokens); `/stats` and
+  `/metrics` expose `policy_blocked_total` (budget denials separate from
+  upstream failures), `cancelled_cost_total`, and fresh prompt token counters.
+- OS keyring secret references: `api_key`/`api_keys` accept
+  `keyring:service/account` resolved via Windows Credential Manager (`CredReadW`),
+  macOS Keychain (`security`) or Linux `secret-tool`; `${ENV}`/`.env` remain
+  supported and `doctor` warns if the keyring backend is unavailable.
+- Offline models.dev enrichment (`librewrap catalog enrich --from ...`) and
+  provider feed schema v2 (`librewrap.providers.v2`) with models.dev-aligned
+  `limit`, `cost`, `capabilities` and `modalities` metadata.
+- Optional `cost_per_1m_cached_input` model price for cached prompt tokens;
+  `actualCost` splits cached/fresh input when provider cost is not trusted.
+- `doctor` reports local-tier providers as an available 0-cost floor (or warns
+  when a local runtime is configured but not referenced by any alias).
 - Added reflection tests enforcing that persisted ledger/state/recent-request
   schemas contain no body-capable fields, and `bench/` with a fake-upstream load
   matrix and proxy-overhead benchmarks.
