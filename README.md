@@ -384,6 +384,7 @@ re-pins the session on the next success. Response headers include `X-Request-ID`
 - [`docs/FREE_MODELS.md`](docs/FREE_MODELS.md) — verified providers, guards, prices
 - [`docs/providers.json`](docs/providers.json) — machine-readable dated/sourced provider feed
 - [`docs/TASKS.yaml`](docs/TASKS.yaml) — roadmap with machine-checkable verification commands
+- [`docs/LAUNCH.md`](docs/LAUNCH.md) — launch checklist, awesome-go entry and reviewer responses
 - [`examples/`](examples/README.md) — client recipes for OpenCode, Aider, Continue/Cursor, milk and local Ollama
 - [`docs/FIELD_REPORT_2026-12.md`](docs/FIELD_REPORT_2026-12.md) — first 3 days: real traffic, cost and latency snapshot
 - [`docs/FIELD_REPORT_2027-01.md`](docs/FIELD_REPORT_2027-01.md) — 6-day cumulative report and v0.9.3 process analysis

@@ -148,10 +148,10 @@ tasks:
   - id: list-submissions
     version: v0.12
     area: distribution
-    status: planned
+    status: in_progress
     effort: S
-    summary: "Submit dated provider feed and librewrap to 6-8 free-LLM lists (mvalentsev first)."
-    verify: "manual: track PR links in docs/launch/LIST_SUBMISSIONS.md"
+    summary: "List submissions tracked in docs/launch/LIST_SUBMISSIONS.md; two PRs open, gated lists scheduled by threshold/date."
+    verify: "test -f docs/launch/LIST_SUBMISSIONS.md"
   - id: observability-pack
     version: v0.12
     area: observability
@@ -162,7 +162,14 @@ tasks:
   - id: launch-polish
     version: v0.13
     area: launch
+    status: done
+    effort: M
+    summary: "Drop-in LAUNCH.md with release verification, awesome-go application string, reviewer response snippets and list-submission tracking; RU docs aligned."
+    verify: "test -f docs/LAUNCH.md && test -f docs/launch/LIST_SUBMISSIONS.md"
+  - id: half-year-report
+    version: v0.14
+    area: launch
     status: planned
     effort: M
-    summary: "Half-year field report, RU docs polish, awesome-go application string and fast reviewer response."
-    verify: "test -f docs/FIELD_REPORT_2027-06.md && test -f docs/LAUNCH.md"
+    summary: "Half-year field report built from live logs/stats once 2027-06 data exists (do not pre-fill numbers)."
+    verify: "test -f docs/FIELD_REPORT_2027-06.md"

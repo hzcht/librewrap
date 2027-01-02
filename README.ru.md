@@ -391,6 +391,7 @@ Per-request заголовки маршрутизации не сохраняю�
 - [`docs/FREE_MODELS.md`](docs/FREE_MODELS.md) — проверенные провайдеры, лимиты, цены
 - [`docs/providers.json`](docs/providers.json) — машиночитаемый фид провайдеров с датами и источниками
 - [`docs/TASKS.yaml`](docs/TASKS.yaml) — план работ с машинно-проверяемыми командами
+- [`docs/LAUNCH.md`](docs/LAUNCH.md) — чек-лист запуска, заявка в awesome-go и ответы ревьюерам
 - [`examples/`](examples/README.md) — рецепты подключения OpenCode, Aider, Continue/Cursor, milk и локального Ollama
 - [`docs/FIELD_REPORT_2026-12.md`](docs/FIELD_REPORT_2026-12.md) — первые 3 дня: реальный трафик, стоимость и задержки
 - [`docs/FIELD_REPORT_2027-01.md`](docs/FIELD_REPORT_2027-01.md) — накопительный отчёт за 6 дней и анализ процесса v0.9.3
