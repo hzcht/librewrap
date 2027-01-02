@@ -189,7 +189,7 @@ go install github.com/hzcht/librewrap/cmd/librewrap@latest
 | `librewrap init --opencode [--opencode-path path] [--dry-run]` | Merge `providers.librewrap` and a librewrap default model into `opencode.jsonc` (preserves comments, creates backup) |
 | `librewrap migrate-budgets [--dry-run]` | Convert legacy `budget_guard_enforced` aliases (without named budgets) to durable named budgets; creates config backup |
 | `librewrap estimate --file request.json [--alias librewrap/auto] [--all-tiers]` | Estimate cost per alias/tier without calling upstream; `--all-tiers` shows every alias and ladder tier |
-| `librewrap route --file request.json [--json]` | Read-only routing preview: sticky source, tiers, live candidates, capability gaps and budget check without upstream calls |
+| `librewrap route --file request.json [--json]` | Read-only routing preview: sticky source, tiers, live candidates, capability gaps, budget check and `cold_prefix_penalty` without upstream calls |
 | `librewrap quotas` | Show provider quota windows, cooldowns and named budgets from `/stats` (marks budgets at `warn_at` with `WARN`) |
 | `librewrap savings` | Estimate saved money from free-tier tokens |
 | `librewrap drill [--tier cheap|local|all]` | In-process loopback drill of paid reserve→commit and the keyless local tier; never touches production config or ledger |
@@ -297,7 +297,9 @@ model. The local alias is never added to a free pool automatically.
   fallback. Persisted state, ledger and recent-request schemas are checked by
   reflection tests to contain no body-capable fields: privacy enforced by schema
   tests, not by promise.
-- **Failover.** Only before the first meaningful SSE `data:` chunk and before any
+- **Failover.** Quota cooldowns without a reset hint back off exponentially from
+  `max_cooldown_sec` to the 7-day quota cap (reset-canary half-open probes).
+  Only before the first meaningful SSE `data:` chunk and before any
   client write, bounded by `failover_deadline_sec` (45 s). Optional alias or pool
   entry `max_ttft_sec` overrides the first-token wait and is independent of the
   failover deadline; reasoning-only SSE deltas reset that timer so thinking

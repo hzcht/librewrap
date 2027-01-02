@@ -19,18 +19,19 @@ type RouteCandidate struct {
 
 // RouteTier describes the preview for one pool/direct tier of an alias.
 type RouteTier struct {
-	Name            string           `json:"name"`
-	Kind            string           `json:"kind"`
-	Status          string           `json:"status"`
-	Reason          string           `json:"reason,omitempty"`
-	CapabilityError string           `json:"capability_error,omitempty"`
-	Budget          string           `json:"budget,omitempty"`
-	ReserveEstimate float64          `json:"reserve_estimate,omitempty"`
-	BudgetRemaining float64          `json:"budget_remaining,omitempty"`
-	BudgetLimited   bool             `json:"budget_limited,omitempty"`
-	RetryAfterSec   int              `json:"retry_after_sec,omitempty"`
-	Candidates      []RouteCandidate `json:"candidates,omitempty"`
-	Selected        *RouteCandidate  `json:"selected,omitempty"`
+	Name              string           `json:"name"`
+	Kind              string           `json:"kind"`
+	Status            string           `json:"status"`
+	Reason            string           `json:"reason,omitempty"`
+	CapabilityError   string           `json:"capability_error,omitempty"`
+	Budget            string           `json:"budget,omitempty"`
+	ReserveEstimate   float64          `json:"reserve_estimate,omitempty"`
+	BudgetRemaining   float64          `json:"budget_remaining,omitempty"`
+	BudgetLimited     bool             `json:"budget_limited,omitempty"`
+	ColdPrefixPenalty float64          `json:"cold_prefix_penalty,omitempty"`
+	RetryAfterSec     int              `json:"retry_after_sec,omitempty"`
+	Candidates        []RouteCandidate `json:"candidates,omitempty"`
+	Selected          *RouteCandidate  `json:"selected,omitempty"`
 }
 
 // RoutePreview is a read-only simulation of candidate selection, capability
@@ -185,8 +186,27 @@ func (s *Server) previewTier(st *serverState, aliasName string, alias *config.Al
 	if len(out.Candidates) > 0 {
 		selected := out.Candidates[0]
 		out.Selected = &selected
+		out.ColdPrefixPenalty = coldPrefixPenalty(st.cfg, selected.Provider, selected.Model, inputEstimate)
 	}
 	return out
+}
+
+// coldPrefixPenalty is the maximum input-price discount forgone when a route
+// starts with a cold provider cache (full input price minus cached-input price).
+// It is zero unless the model configures a discounted cached input price.
+func coldPrefixPenalty(cfg *config.Config, provider, model string, inputTokens int) float64 {
+	if cfg == nil || inputTokens <= 0 {
+		return 0
+	}
+	prov := cfg.Providers[provider]
+	if prov == nil {
+		return 0
+	}
+	mdl := prov.Models[model]
+	if mdl == nil || mdl.CostPer1MCachedInput <= 0 || mdl.CostPer1MCachedInput >= mdl.CostPer1MInput {
+		return 0
+	}
+	return float64(inputTokens) * (mdl.CostPer1MInput - mdl.CostPer1MCachedInput) / 1_000_000
 }
 
 func (s *Server) previewBudget(st *serverState, alias *config.Alias, cands []candidate, inputEstimate int, req map[string]any) (allowed bool, remaining float64, limited bool, est float64, err error) {

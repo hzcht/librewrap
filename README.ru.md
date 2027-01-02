@@ -191,7 +191,7 @@ go install github.com/hzcht/librewrap/cmd/librewrap@latest
 | `librewrap init --opencode [--opencode-path path] [--dry-run]` | Объединить `providers.librewrap` и модель по умолчанию с `opencode.jsonc` (комментарии сохраняются, создаётся бэкап) |
 | `librewrap migrate-budgets [--dry-run]` | Перевести legacy-алиасы с `budget_guard_enforced` без named budget на durable named budgets; создаёт бэкап конфига |
 | `librewrap estimate --file request.json [--alias librewrap/auto] [--all-tiers]` | Оценка стоимости по алиасу/тиру без вызова провайдера; `--all-tiers` показывает все алиасы и тиры лестниц |
-| `librewrap route --file request.json [--json]` | Read-only предпросмотр маршрута: sticky-источник, тиры, живые кандидаты, capability-gap и проверка бюджета без вызова upstream |
+| `librewrap route --file request.json [--json]` | Read-only предпросмотр маршрута: sticky-источник, тиры, живые кандидаты, capability-gap, проверка бюджета и `cold_prefix_penalty` без вызова upstream |
 | `librewrap quotas` | Окна квот провайдеров, cooldown и именованные бюджеты из `/stats` (помечает бюджеты на `warn_at` как `WARN`) |
 | `librewrap savings` | Оценка экономии по токенам, обслуженным бесплатно |
 | `librewrap drill [--tier cheap|local|all]` | Внутренняя loopback-проверка цепочки reserve→commit платного тира и локального тира без ключа; не трогает рабочие конфиг и ledger |
@@ -303,7 +303,9 @@ Tool calling и лимиты контекста зависят от скачан
   запасным вариантом по сырому телу. Схемы state, ledger и recent-запросов
   проверяются reflection-тестами на отсутствие полей, способных хранить тело:
   приватность подтверждается тестами схемы, а не обещанием.
-- **Failover.** Только до первого значимого чанка SSE `data:` и до записи
+- **Failover.** Quota-cooldown без подсказки о сбросе растёт экспоненциально от
+  `max_cooldown_sec` до 7-дневного лимита (reset-canary half-open пробы).
+  Только до первого значимого чанка SSE `data:` и до записи
   клиенту, в пределах `failover_deadline_sec` (45 с). Необязательный `max_ttft_sec`
   у алиаса или записи пула переопределяет ожидание первого токена и не зависит
   от failover deadline; reasoning-only SSE-дельты сбрасывают этот таймер, чтобы

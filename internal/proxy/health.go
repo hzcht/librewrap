@@ -341,13 +341,6 @@ func (h *candidateHealth) failQuota(c candidate, status int, resetDelay time.Dur
 	now := h.now()
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if resetDelay <= 0 {
-		resetDelay = h.max
-	}
-	if resetDelay > h.quotaMax {
-		resetDelay = h.quotaMax
-	}
-	until := now.Add(resetDelay)
 	key := healthKey(c)
 	e := h.entries[key]
 	e.provider = c.provider
@@ -355,14 +348,27 @@ func (h *candidateHealth) failQuota(c candidate, status int, resetDelay time.Dur
 	e.failures++
 	e.lastStatus = status
 	e.reason = quotaExhaustedReason
-	e.until = until
+	delay := resetDelay
+	if delay <= 0 {
+		// No reset hint: exponential canary backoff from max up to quotaMax,
+		// so a dead account is probed once per growing window instead of on
+		// every short cooldown cycle.
+		delay = h.max
+		for i := 1; i < e.failures && delay < h.quotaMax; i++ {
+			delay *= 2
+		}
+	}
+	if delay > h.quotaMax {
+		delay = h.quotaMax
+	}
+	e.until = now.Add(delay)
 	h.entries[key] = e
 	pe := h.providerCooldown[c.provider]
 	pe.provider = c.provider
 	pe.failures++
 	pe.lastStatus = status
 	pe.reason = quotaExhaustedReason
-	pe.until = until
+	pe.until = e.until
 	h.providerCooldown[c.provider] = pe
 }
 

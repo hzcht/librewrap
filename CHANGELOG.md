@@ -63,6 +63,9 @@ versions track `buildVersion` in `cmd/librewrap/main.go`.
   `actualCost` splits cached/fresh input when provider cost is not trusted.
 - `doctor` reports local-tier providers as an available 0-cost floor (or warns
   when a local runtime is configured but not referenced by any alias).
+- Quota cooldowns without a reset hint now double from `max_cooldown_sec` up to
+  the 7-day cap on repeated failures (reset-canary probing); `route`/`estimate`
+  tier previews expose `cold_prefix_penalty` when cached-input pricing is set.
 - Added reflection tests enforcing that persisted ledger/state/recent-request
   schemas contain no body-capable fields, and `bench/` with a fake-upstream load
   matrix and proxy-overhead benchmarks.

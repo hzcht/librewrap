@@ -313,7 +313,10 @@ included.
   added silently.
 - Quota cooldowns are provider-wide across requests: every model/key of the provider
   is skipped until the reported reset (capped at 7 days); single-key 401/403 cools the
-  provider as `key_invalid`. Both are exposed in `/stats.provider_cooldowns`.
+  provider as `key_invalid`. Both are exposed in `/stats.provider_cooldowns`. When a
+  quota error carries no reset hint, the cooldown doubles from `max_cooldown_sec` up
+  to the 7-day quota cap on each failure (reset-canary: one half-open probe per
+  growing window instead of short-cycle retries).
 - Named-budget 402 responses carry `Retry-After` until the binding day/month
   rollover, `X-Librewrap-Next-Reset`, and spent/cap details; request logs record
   `cached_prompt_tokens` and `fresh_prompt_tokens` as a decomposition of
@@ -334,6 +337,9 @@ included.
 - `route --file` / `PreviewRoute` is read-only: it reuses candidate selection,
   capability filtering and budget math without upstream calls, ledger writes, RR
   advancement or sticky mutation; `estimate --all-tiers` prints all aliases/tiers.
+  When a model configures a discounted `cost_per_1m_cached_input`, a tier also
+  reports `cold_prefix_penalty` (full input vs cached input discount on the input
+  estimate) as the cold-cache cost of switching to that tier.
 - `librewrap probe` and `librewrap doctor` run outside the request path and never call paid
   chat completions or change config, ledger or routing state.
 - `/stats` and `/metrics` are read-only; counters and recent requests live in memory

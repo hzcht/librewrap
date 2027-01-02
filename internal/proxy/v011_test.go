@@ -126,6 +126,21 @@ aliases:
 	}
 }
 
+func TestQuotaNoResetCanaryBackoff(t *testing.T) {
+	now := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+	h := newCandidateHealth(time.Second, 5*time.Second)
+	h.quotaMax = 40 * time.Second
+	h.now = func() time.Time { return now }
+	c := candidate{provider: "p", model: "m"}
+	want := []time.Duration{5 * time.Second, 10 * time.Second, 20 * time.Second, 40 * time.Second, 40 * time.Second}
+	for i, w := range want {
+		h.failQuota(c, http.StatusTooManyRequests, 0)
+		if got := h.entries[healthKey(c)].until.Sub(now); got != w {
+			t.Fatalf("canary backoff step %d = %v, want %v", i, got, w)
+		}
+	}
+}
+
 func TestRendezvousStickyIsStatelessAcrossRestart(t *testing.T) {
 	okBody := `{"choices":[{"message":{"content":"ok"}}]}`
 	p1 := newProviderServer(t, 0, okBody, false)

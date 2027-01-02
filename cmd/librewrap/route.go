@@ -65,6 +65,11 @@ func runRoute(w io.Writer, cfg *config.Config, guard *budget.Guard, file string,
 				return err
 			}
 		}
+		if tier.ColdPrefixPenalty > 0 {
+			if _, err := fmt.Fprintf(w, " cold_prefix_penalty=%.4f %s", tier.ColdPrefixPenalty, cfg.BudgetGuard.Currency); err != nil {
+				return err
+			}
+		}
 		if _, err := fmt.Fprintln(w); err != nil {
 			return err
 		}
