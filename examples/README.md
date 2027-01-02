@@ -15,6 +15,7 @@ keys in a client config: they belong in librewrap `${ENV}`/keyring references.
 | milk | [`milk/README.md`](milk/README.md) | Point milk's primary backend at `librewrap/auto` |
 | Local floor | [`local-ollama/README.md`](local-ollama/README.md) | Ollama/LM Studio snippet for `librewrap/local` |
 | Claude Code | [`claude-code/README.md`](claude-code/README.md) | Anthropic dialect is intentionally not translated |
+| Grafana | [`grafana/`](grafana/README.md) | Prometheus dashboard JSON for `/metrics` |
 
 Session stickiness: do not reuse one static `X-Session-ID` across independent
 sessions; OpenCode and Continue usually derive a conversation fingerprint.

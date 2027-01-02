@@ -81,7 +81,8 @@ cmd/librewrap  ──►  internal/proxy  ──►  internal/config
      input price, then output price, unknown prices last, then balanced-style
      headroom/load tie-breaks; `p2c` repeatedly draws two candidates and promotes
      the better observed success/TTFT; `headroom` orders by leftover quota
-     fraction times (1 - in-flight fraction). With `sticky.mode: rendezvous`,
+     fraction times (1 - in-flight fraction); `reset-aware` tie-breaks equal
+     headroom by the nearest known minute/day/passive rate-limit reset. With `sticky.mode: rendezvous`,
      live candidates are ordered by descending `sha256(sessionKey|provider|model)`
      rendezvous score instead of strategy/pin order, and no pin state is stored.
    - For pools with `pool_health` enabled, drop cooling candidates; if none remain

@@ -67,7 +67,10 @@ versions track `buildVersion` in `cmd/librewrap/main.go`.
   the 7-day cap on repeated failures (reset-canary probing); `route`/`estimate`
   tier previews expose `cold_prefix_penalty` when cached-input pricing is set.
 - Added `examples/` client recipes for OpenCode, Aider, Continue/Cursor, milk,
-  local Ollama and the honest Claude Code limitation.
+  local Ollama, the honest Claude Code limitation and a Grafana dashboard JSON.
+- Added `strategy: reset-aware` (quota-reset-aware tie-breaking) and
+  `librewrap eval --file prompts.jsonl --aliases ...` side-by-side replay with
+  tokens/cache/cost/TTFT/duration per alias.
 - Added reflection tests enforcing that persisted ledger/state/recent-request
   schemas contain no body-capable fields, and `bench/` with a fake-upstream load
   matrix and proxy-overhead benchmarks.

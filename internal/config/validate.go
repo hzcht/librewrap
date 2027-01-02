@@ -261,9 +261,9 @@ func (c *Config) validateAliases(add func(string, ...any)) {
 
 func (c *Config) validateAlias(name string, a *Alias, add func(string, ...any)) {
 	switch a.Strategy {
-	case "round_robin", "priority", "balanced", "latency", "cost", "p2c", "headroom":
+	case "round_robin", "priority", "balanced", "latency", "cost", "p2c", "headroom", "reset-aware":
 	default:
-		add("alias %q: strategy must be \"round_robin\", \"priority\", \"balanced\", \"latency\", \"cost\", \"p2c\" or \"headroom\" (got %q)", name, a.Strategy)
+		add("alias %q: strategy must be \"round_robin\", \"priority\", \"balanced\", \"latency\", \"cost\", \"p2c\", \"headroom\" or \"reset-aware\" (got %q)", name, a.Strategy)
 	}
 	if a.Budget != "" {
 		if _, ok := c.BudgetGuard.Budgets[a.Budget]; !ok {

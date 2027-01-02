@@ -155,10 +155,10 @@ tasks:
   - id: observability-pack
     version: v0.12
     area: observability
-    status: planned
+    status: done
     effort: M
-    summary: "Grafana dashboards, reset-aware routing, eval-replay harness."
-    verify: "go test ./internal/proxy -run 'ResetAware|EvalReplay'"
+    summary: "Grafana dashboard (examples/grafana), reset-aware routing strategy, eval-replay CLI (librewrap eval)."
+    verify: "go test ./internal/proxy -run ResetAware && go test ./cmd/librewrap -run TestRunEval && python -m json.tool examples/grafana/librewrap-dashboard.json"
   - id: launch-polish
     version: v0.13
     area: launch

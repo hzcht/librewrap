@@ -196,6 +196,7 @@ go install github.com/hzcht/librewrap/cmd/librewrap@latest
 | `librewrap savings` | Оценка экономии по токенам, обслуженным бесплатно |
 | `librewrap drill [--tier cheap|local|all]` | Внутренняя loopback-проверка цепочки reserve→commit платного тира и локального тира без ключа; не трогает рабочие конфиг и ledger |
 | `librewrap catalog enrich --from models.dev.json [--feed docs/providers.json] [--out path]` | Офлайн-обогащение фида провайдеров метаданными context/capabilities/pricing из локального снимка models.dev; без сети |
+| `librewrap eval --file prompts.jsonl [--aliases a,b] [--base-url url] [--out report.json]` | Повтор фиксированных промптов по алиасам: токены, кэш, стоимость, TTFT p50/p95 и длительность по каждому алиасу (eval в духе milk) |
 | `librewrap stop` / `restart` | Корректная остановка или перезапуск через PID-файл |
 
 ## Подключение OpenCode

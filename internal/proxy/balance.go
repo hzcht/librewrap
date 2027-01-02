@@ -90,6 +90,7 @@ type poolSortData struct {
 	modLoad      map[string]int64
 	provFrac     map[string]float64
 	provHeadroom map[string]float64
+	provReset    map[string]int
 }
 
 func (s *Server) snapshotPoolSortData(cands []candidate, alias *config.Alias, cfg *config.Config) poolSortData {
@@ -99,6 +100,7 @@ func (s *Server) snapshotPoolSortData(cands []candidate, alias *config.Alias, cf
 		modLoad:      make(map[string]int64, len(cands)),
 		provFrac:     make(map[string]float64, len(cands)),
 		provHeadroom: make(map[string]float64, len(cands)),
+		provReset:    make(map[string]int, len(cands)),
 	}
 	for _, e := range alias.Pool {
 		d.priorities[healthKey(candidate{provider: e.Provider, model: e.Model})] = e.Priority
@@ -113,16 +115,27 @@ func (s *Server) snapshotPoolSortData(cands []candidate, alias *config.Alias, cf
 		d.modLoad[key] = s.modelLoad[key]
 		if _, ok := d.provFrac[c.provider]; !ok {
 			frac := 1.0
+			resetSec := 1 << 30
 			if prov := cfg.Providers[c.provider]; prov != nil {
 				q := s.quotaStateLocked(c.provider, now)
 				if prov.MaxRequestsPerDay > 0 {
 					if f := float64(prov.MaxRequestsPerDay-q.dayCount) / float64(prov.MaxRequestsPerDay); f < frac {
 						frac = f
 					}
+					if q.dayCount > 0 {
+						if r := int(math.Ceil(q.dayStart.Add(24 * time.Hour).Sub(now).Seconds())); r > 0 && r < resetSec {
+							resetSec = r
+						}
+					}
 				}
 				if prov.MaxRequestsPerMinute > 0 {
 					if f := float64(prov.MaxRequestsPerMinute-q.minuteCount) / float64(prov.MaxRequestsPerMinute); f < frac {
 						frac = f
+					}
+					if q.minuteCount > 0 {
+						if r := int(math.Ceil(q.minuteStart.Add(time.Minute).Sub(now).Seconds())); r > 0 && r < resetSec {
+							resetSec = r
+						}
 					}
 				}
 			}
@@ -141,6 +154,14 @@ func (s *Server) snapshotPoolSortData(cands []candidate, alias *config.Alias, cf
 				headroom = 0
 			}
 			d.provHeadroom[c.provider] = headroom
+			if hint, ok := s.rateHint(c.provider); ok {
+				if reset := parseResetValue(hint.Reset, now); reset > 0 {
+					if r := int(math.Ceil(reset.Seconds())); r > 0 && r < resetSec {
+						resetSec = r
+					}
+				}
+			}
+			d.provReset[c.provider] = resetSec
 		}
 	}
 	return d
@@ -242,6 +263,37 @@ func (s *Server) sortHeadroom(cands []candidate, alias *config.Alias, cfg *confi
 		fi, fj := d.provFrac[cands[i].provider], d.provFrac[cands[j].provider]
 		if fi != fj {
 			return fi > fj
+		}
+		li, lj := d.provLoad[cands[i].provider], d.provLoad[cands[j].provider]
+		if li != lj {
+			return li < lj
+		}
+		return d.modLoad[ki] < d.modLoad[kj]
+	})
+}
+
+// sortResetAware orders by priority, remaining quota fraction, then nearest
+// known quota reset (proactive minute/day windows and passive rate-limit reset
+// hints), then load. It keeps providers with equal headroom whose quota resets
+// sooner ahead of ones parked for a long window.
+func (s *Server) sortResetAware(cands []candidate, alias *config.Alias, cfg *config.Config) {
+	if len(cands) < 2 {
+		return
+	}
+	d := s.snapshotPoolSortData(cands, alias, cfg)
+	sort.SliceStable(cands, func(i, j int) bool {
+		ki, kj := healthKey(cands[i]), healthKey(cands[j])
+		pi, pj := d.priorities[ki], d.priorities[kj]
+		if pi != pj {
+			return pi < pj
+		}
+		fi, fj := d.provFrac[cands[i].provider], d.provFrac[cands[j].provider]
+		if fi != fj {
+			return fi > fj
+		}
+		ri, rj := d.provReset[cands[i].provider], d.provReset[cands[j].provider]
+		if ri != rj {
+			return ri < rj
 		}
 		li, lj := d.provLoad[cands[i].provider], d.provLoad[cands[j].provider]
 		if li != lj {

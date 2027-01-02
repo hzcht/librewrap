@@ -354,7 +354,7 @@ func (s *Server) selectCandidatesModeFiltered(st *serverState, aliasName string,
 	cands = quotaCands
 	if rendezvous && len(cands) > 1 {
 		sortRendezvous(cands, sessionKey)
-	} else if (alias.Strategy == "balanced" || alias.Strategy == "latency" || alias.Strategy == "cost" || alias.Strategy == "headroom" || alias.Strategy == "p2c") && len(cands) > 1 {
+	} else if (alias.Strategy == "balanced" || alias.Strategy == "latency" || alias.Strategy == "cost" || alias.Strategy == "headroom" || alias.Strategy == "p2c" || alias.Strategy == "reset-aware") && len(cands) > 1 {
 		keepFirst := 0
 		if pinnedFound && pinned != "" && (cands[0].provider+"\x00"+cands[0].model) == pinned {
 			keepFirst = 1
@@ -366,6 +366,8 @@ func (s *Server) selectCandidatesModeFiltered(st *serverState, aliasName string,
 			s.sortCost(cands[keepFirst:], alias, st.cfg)
 		case "headroom":
 			s.sortHeadroom(cands[keepFirst:], alias, st.cfg)
+		case "reset-aware":
+			s.sortResetAware(cands[keepFirst:], alias, st.cfg)
 		case "p2c":
 			s.sortP2C(cands[keepFirst:])
 		default:

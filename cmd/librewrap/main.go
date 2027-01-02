@@ -58,6 +58,10 @@ type cliOptions struct {
 	catalogFrom      string
 	catalogFeed      string
 	catalogOut       string
+	evalFile         string
+	evalAliases      string
+	evalBaseURL      string
+	evalOut          string
 }
 
 func main() {
@@ -121,6 +125,8 @@ func runWithOutput(args []string, stdout, stderr io.Writer) error {
 		return runInitOpencode(stdout, cfg, opts.opencodePath, opts.dryRun)
 	case "migrate-budgets":
 		return runMigrateBudgets(stdout, cfg, opts.configPath, opts.dryRun)
+	case "eval":
+		return runEval(stdout, cfg, opts)
 	}
 	guard, err := budget.New(budget.Options{
 		DayBoundary:  cfg.BudgetGuard.DayBoundary,
@@ -176,6 +182,8 @@ func parseFlags(args []string) (cliOptions, error) {
 			return parseDrillFlags(args[1:])
 		case "catalog":
 			return parseCatalogFlags(args[1:])
+		case "eval":
+			return parseEvalFlags(args[1:])
 		case "serve":
 			fs := flag.NewFlagSet("librewrap serve", flag.ContinueOnError)
 			var opts cliOptions
@@ -235,6 +243,20 @@ func parseCatalogFlags(args []string) (cliOptions, error) {
 	fs.StringVar(&opts.catalogFeed, "feed", "docs/providers.json", "provider feed JSON to enrich")
 	fs.StringVar(&opts.catalogOut, "out", "", "output path (default stdout)")
 	if err := fs.Parse(args[1:]); err != nil {
+		return cliOptions{}, err
+	}
+	return opts, nil
+}
+
+func parseEvalFlags(args []string) (cliOptions, error) {
+	fs := flag.NewFlagSet("librewrap eval", flag.ContinueOnError)
+	opts := cliOptions{command: "eval"}
+	bindConfigFlags(fs, &opts)
+	fs.StringVar(&opts.evalFile, "file", "", "JSONL prompts file (JSON request bodies or plain-text prompts)")
+	fs.StringVar(&opts.evalAliases, "aliases", "", "comma-separated aliases to replay (default: librewrap/auto or first alias)")
+	fs.StringVar(&opts.evalBaseURL, "base-url", "", "override OpenAI-compatible base URL (default: from server.listen)")
+	fs.StringVar(&opts.evalOut, "out", "", "write JSON report to this path")
+	if err := fs.Parse(args); err != nil {
 		return cliOptions{}, err
 	}
 	return opts, nil

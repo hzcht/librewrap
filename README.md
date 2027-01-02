@@ -194,6 +194,7 @@ go install github.com/hzcht/librewrap/cmd/librewrap@latest
 | `librewrap savings` | Estimate saved money from free-tier tokens |
 | `librewrap drill [--tier cheap|local|all]` | In-process loopback drill of paid reserve→commit and the keyless local tier; never touches production config or ledger |
 | `librewrap catalog enrich --from models.dev.json [--feed docs/providers.json] [--out path]` | Offline enrich the dated provider feed with context/capabilities/pricing metadata from a local models.dev snapshot; no network |
+| `librewrap eval --file prompts.jsonl [--aliases a,b] [--base-url url] [--out report.json]` | Replay fixed prompts across aliases and report tokens, cache hits, cost, TTFT p50/p95 and duration per alias (milk-style eval) |
 | `librewrap stop` / `restart` | Graceful stop or detached restart via PID file |
 
 ## OpenCode setup

@@ -1,0 +1,175 @@
+{
+  "annotations": {
+    "list": []
+  },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "fieldConfig": {"defaults": {"unit": "none"}, "overrides": []},
+      "gridPos": {"h": 4, "w": 6, "x": 0, "y": 0},
+      "id": 1,
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "librewrap_build_info", "legendFormat": "version {{version}}", "refId": "A"}],
+      "title": "Build",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "fieldConfig": {"defaults": {"unit": "s"}, "overrides": []},
+      "gridPos": {"h": 4, "w": 6, "x": 6, "y": 0},
+      "id": 2,
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "librewrap_uptime_seconds", "legendFormat": "uptime", "refId": "A"}],
+      "title": "Uptime",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "fieldConfig": {"defaults": {"unit": "none"}, "overrides": []},
+      "gridPos": {"h": 4, "w": 6, "x": 12, "y": 0},
+      "id": 3,
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "librewrap_policy_blocked_total", "legendFormat": "policy blocked", "refId": "A"}],
+      "title": "Policy blocks",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "fieldConfig": {"defaults": {"unit": "currencyRUB"}, "overrides": []},
+      "gridPos": {"h": 4, "w": 6, "x": 18, "y": 0},
+      "id": 4,
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "librewrap_cancelled_cost_total", "legendFormat": "cancelled cost", "refId": "A"}],
+      "title": "Cancelled cost",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "fieldConfig": {"defaults": {"unit": "reqps"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 4},
+      "id": 5,
+      "targets": [
+        {"expr": "sum by (alias) (rate(librewrap_alias_requests_total[5m]))", "legendFormat": "{{alias}}", "refId": "A"},
+        {"expr": "sum by (alias) (rate(librewrap_alias_errors_total[5m]))", "legendFormat": "{{alias}} errors", "refId": "B"}
+      ],
+      "title": "Alias request and error rate",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "fieldConfig": {"defaults": {"unit": "currencyRUB"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 4},
+      "id": 6,
+      "targets": [
+        {"expr": "librewrap_named_budget_spent_today", "legendFormat": "{{budget}} spent today", "refId": "A"},
+        {"expr": "librewrap_named_budget_daily_limit", "legendFormat": "{{budget}} daily limit", "refId": "B"},
+        {"expr": "librewrap_named_budget_spent_month", "legendFormat": "{{budget}} spent month", "refId": "C"}
+      ],
+      "title": "Named budget spend vs limits",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 12},
+      "id": 7,
+      "targets": [
+        {"expr": "librewrap_cached_prompt_tokens_total", "legendFormat": "cached prompt tokens", "refId": "A"},
+        {"expr": "librewrap_fresh_prompt_tokens_total", "legendFormat": "fresh prompt tokens", "refId": "B"}
+      ],
+      "title": "Prompt cache decomposition",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "fieldConfig": {"defaults": {"unit": "none"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 12},
+      "id": 8,
+      "targets": [
+        {"expr": "sum by (cause) (increase(librewrap_stream_breaks_total[1h]))", "legendFormat": "{{cause}}", "refId": "A"},
+        {"expr": "librewrap_provider_client_cancel_ratio", "legendFormat": "{{provider}} cancel ratio", "refId": "B"}
+      ],
+      "title": "Stream breaks and client cancels",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 20},
+      "id": 9,
+      "targets": [
+        {"expr": "librewrap_provider_quota_requests_per_day", "legendFormat": "{{provider}} used today", "refId": "A"},
+        {"expr": "librewrap_provider_quota_max_requests_per_day", "legendFormat": "{{provider}} max today", "refId": "B"}
+      ],
+      "title": "Provider proactive daily quota",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "fieldConfig": {"defaults": {"unit": "currencyRUB"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 20},
+      "id": 10,
+      "targets": [
+        {"expr": "librewrap_provider_cost_total", "legendFormat": "{{provider}} cost", "refId": "A"},
+        {"expr": "librewrap_alias_cost_total", "legendFormat": "{{alias}} cost", "refId": "B"}
+      ],
+      "title": "Cost by provider and alias",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "fieldConfig": {"defaults": {"unit": "percentunit"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 28},
+      "id": 11,
+      "targets": [
+        {"expr": "librewrap_provider_top1_share", "legendFormat": "top provider share", "refId": "A"},
+        {"expr": "librewrap_named_budget_used_ratio", "legendFormat": "{{budget}} used ratio", "refId": "B"}
+      ],
+      "title": "Concentration and budget ratio",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "fieldConfig": {"defaults": {"unit": "none"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 28},
+      "id": 12,
+      "targets": [
+        {"expr": "librewrap_cooldown_active", "legendFormat": "{{provider}}/{{model}} {{reason}}", "refId": "A"},
+        {"expr": "librewrap_provider_cooldown_active", "legendFormat": "{{provider}} {{reason}}", "refId": "B"}
+      ],
+      "title": "Active cooldowns",
+      "type": "timeseries"
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "tags": ["librewrap", "llm-proxy", "opencode"],
+  "templating": {
+    "list": [
+      {
+        "current": {},
+        "hide": 0,
+        "includeAll": false,
+        "label": "Prometheus",
+        "multi": false,
+        "name": "DS_PROMETHEUS",
+        "options": [],
+        "query": "prometheus",
+        "refresh": 1,
+        "regex": "",
+        "skipUrlSync": false,
+        "type": "datasource"
+      }
+    ]
+  },
+  "time": {"from": "now-6h", "to": "now"},
+  "timepicker": {},
+  "title": "librewrap",
+  "uid": "librewrap-overview",
+  "version": 1
+}
