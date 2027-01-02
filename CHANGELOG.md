@@ -74,6 +74,10 @@ versions track `buildVersion` in `cmd/librewrap/main.go`.
 - Added reflection tests enforcing that persisted ledger/state/recent-request
   schemas contain no body-capable fields, and `bench/` with a fake-upstream load
   matrix and proxy-overhead benchmarks.
+- Upstream 413 responses for request size / per-minute or per-day token limits
+  (`Request too large ... tokens per minute (TPM)`) are classified as
+  capability failures so the pool fails over to the next candidate instead of
+  relaying the provider error immediately.
 
 ## [0.9.3] - 2027-01-01
 

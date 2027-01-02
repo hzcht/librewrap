@@ -21,6 +21,9 @@ var capabilityTokens = []string{
 	"does not exist", "no such model", "unsupported_parameter", "unsupported_value",
 	"tool_choice", "function_call", "tools", "response_format", "reasoning",
 	"max_completion_tokens", "max_tokens",
+	"request too large", "reduce your message size",
+	"tokens per minute (tpm)", "tokens per min (tpm)",
+	"tokens per day (tpd)", "tokens per minute", "tokens per day",
 }
 
 var quotaTokens = []string{

@@ -128,7 +128,8 @@ cmd/librewrap  ──►  internal/proxy  ──►  internal/config
      rewritten. Prompt content is never touched.
    - Non-stream: read the full response before writing. Pre-first-byte failures are
      classified (`classifyFailure`): 401/403 skip the provider's remaining candidates;
-     408/429/5xx/`retry_on_status`/capability-4xx retry; quota responses open a
+     408/429/5xx/`retry_on_status`/capability-4xx retry (including 413
+     request-too-large / TPM / TPD size limits); quota responses open a
      provider-wide `quota_exhausted` cooldown until reset (≤7d), skip every model of
      that provider and skip it for the current request; single-key 401/403 opens a
      provider-wide `key_invalid` cooldown; generic non-retryable upstream errors are

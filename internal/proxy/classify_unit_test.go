@@ -38,6 +38,7 @@ func TestClassifyFailure(t *testing.T) {
 		{"404 configured", 404, `{"error":{"message":"nope"}}`, "", []int{404}, true, false, false, 0},
 		{"408", 408, "", "", nil, true, false, false, 0},
 		{"413 capability", 413, `{"error":{"message":"input too long"}}`, "", nil, true, false, false, 0},
+		{"413 groq tpm", 413, `{"error":{"message":"Request too large for model ` + "`openai/gpt-oss-120b`" + ` on tokens per minute (TPM): Limit 8000, Requested 32810, please reduce your message size and try again."}}`, "187", nil, true, false, false, 0},
 		{"422 capability", 422, `{"error":{"message":"unsupported_parameter tools"}}`, "", nil, true, false, false, 0},
 		{"500", 500, "boom", "", nil, true, false, false, 0},
 		{"418", 418, "teapot", "", nil, false, false, false, 0},
