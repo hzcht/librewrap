@@ -192,8 +192,11 @@ func (c *Config) validateProvider(name string, p *Provider, add func(string, ...
 			add("provider %q: runtime must be \"ollama\", \"lmstudio\" or \"llamacpp\" (got %q)", name, p.Runtime)
 		}
 	}
-	if len(p.EffectiveAPIKeys()) == 0 && !isLoopbackBaseURL(p.BaseURL) {
-		add("provider %q: api_key or api_keys must reference ${ENV_VAR} or keyring:service/account (loopback local providers may omit it)", name)
+	if p.Keyless && len(p.EffectiveAPIKeys()) > 0 {
+		add("provider %q: keyless must not be combined with api_key/api_keys", name)
+	}
+	if len(p.EffectiveAPIKeys()) == 0 && !isLoopbackBaseURL(p.BaseURL) && !p.Keyless {
+		add("provider %q: api_key or api_keys must reference ${ENV_VAR} or keyring:service/account (or set keyless: true for an explicit keyless endpoint; loopback local providers may omit it)", name)
 	}
 	if err := checkProxyRoute(p.ProxyURL); err != nil {
 		add("provider %q: proxy_url: %v", name, err)

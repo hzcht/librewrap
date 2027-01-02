@@ -1,19 +1,19 @@
 # Launch checklist
 
-Status as of 2027-01-02: **v0.11.1 released**; launch copy and reviewer
+Status as of 2027-01-02: **v0.11.2 released**; launch copy and reviewer
 material below are ready. List submissions are tracked in
 [`launch/LIST_SUBMISSIONS.md`](launch/LIST_SUBMISSIONS.md).
 
 ## Release verification
 
-- Tag: `v0.11.1`; CI and release workflows green.
+- Tag: `v0.11.2`; CI and release workflows green.
 - Release assets: 11 archives/checksums plus build-provenance attestations.
-- Local binary: `cmd/librewrap/main.go` reports `0.11.1`; live `/healthz`
-  reports `0.11.1` and `status: ok`.
+- Local binary: `cmd/librewrap/main.go` reports `0.11.2`; live `/healthz`
+  reports `0.11.2` and `status: ok`.
 - Verify an artifact:
 
 ```sh
-gh attestation verify librewrap_0.11.1_windows_amd64.zip --repo hzcht/librewrap
+gh attestation verify librewrap_0.11.2_windows_amd64.zip --repo hzcht/librewrap
 sha256sum -c checksums.txt
 ```
 
@@ -56,7 +56,7 @@ Reviewer response snippets:
 
 ## Launch order
 
-1. Keep the `v0.11.1` release and attestations green.
+1. Keep the `v0.11.2` release and attestations green.
 2. Track/respond to list PRs in `docs/launch/LIST_SUBMISSIONS.md` (two open now).
 3. Re-submit to gated lists when the repository meets their thresholds
    (awesome-opencode age/stars, awesome-llm-gateways 10 stars,

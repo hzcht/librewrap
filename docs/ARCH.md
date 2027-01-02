@@ -372,6 +372,9 @@ included.
   attested in CI.
   Loopback providers may omit `api_key`; non-retryable upstream error bodies are
   scrubbed of credential patterns/current key before relay (success bodies untouched).
+- Providers normally require an API key reference; loopback local providers may
+  omit it, and public endpoints without key issuance require the explicit
+  `keyless: true` opt-in (no `Authorization` header is sent).
 - Optional local tier: a loopback OpenAI-compatible provider with `runtime:
   ollama|lmstudio|llamacpp` (runtime requires loopback base_url) and an explicit
   direct alias; tools/SSE are verified by probe, no automatic free-pool insertion.

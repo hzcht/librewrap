@@ -1,8 +1,9 @@
 # Providers and models
 
-Manual verification snapshot from 2026-12-28 (`GET /models`, small chat/tool/SSE
-probes). `config.yaml` is the runtime source of truth; this file records what was
-verified and why some providers are not routed. Quotas, model ids and prices change:
+Manual verification snapshot from 2026-12-28, extended 2027-01-02 with the new
+provider entries from `tokens.txt` (`GET /models`, small chat/tool/SSE probes).
+`config.yaml` is the runtime source of truth; this file records what was verified
+and why some providers are not routed. Quotas, model ids and prices change:
 re-check with `librewrap probe --tools --stream` and `librewrap doctor` before relying on a
 model. No secrets are stored here.
 
@@ -38,6 +39,9 @@ provider quotas.
 | tokenrouter | `https://api.tokenrouter.com/v1` | `deepseek/deepseek-v4.1-flash-1214-free` | Low rate limit (observed 429 under burst); conservative guard: 5/min |
 | bynara | `https://router.bynara.id/v1` | `glm-5.3-flash-free`, `mistral-medium-free` | Chat/tools verified; `gpt-6-luna-free` needs a higher tier; `/models` exposes IDR PAYG metadata, verify the account stays on free tier |
 | zveno | `https://api.zveno.ai/v1` | `nvidia/nemotron-3.5-super-vl:free`, `nvidia/nemotron-3.5-lightning:free`, `recursive/flint-v1.1:free`, `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` | 429 under probe bursts; conservative guard: 6/min |
+| dlnew | `https://api.dl.new/v1` | `deepseek/deepseek-v4.1-flash-1214` | New 2027-01-02: `/models` marks `access: free`; 1M context / 65k output; chat, tools, SSE `include_usage` verified; one transient 503 during burst |
+| ovhkepler | `https://oai.endpoints.kepler.ai.cloud.ovh.net/v1` | `DeepSeek-V4.1-Flash-1017`, `Qwen3.6-27B`, `gpt-oss-120b`, `gemma-4-26b-a4b`, `qwen3.6-35b-a3b` | New 2027-01-02: keyless (`keyless: true`, no `Authorization`); anonymous chat/SSE verified then `429 API rate limit exceeded` after repeated probes; headers advertise `x-ratelimit-limit-year: 1`; keep low priority |
+| flopmesh | `https://api.flopmesh.com/v1` | `qwen/qwen2.5-14b-instruct`, `qwen/qwen3-14b`, `qwen/qwen3-32b-fp8`, `qwen/qwen3-4b`, `qwen/qwen3-8b` | New 2027-01-02: free key obtained from `POST /v1/free/keys` (stored in `.env`); models priced 0, 16k-40k context, no tool support; observed `429`/`503` miner overload — lowest priority |
 
 All pooled free providers use `max_in_flight: 4` in the local config. `librewrap/free`
 and `librewrap/free-fast`/`librewrap/free-reasoning` use `strategy: balanced`; meta-routers
@@ -49,6 +53,39 @@ stay in the explicit opt-in `librewrap/free-router` pool.
   https://api.cohere.com/v1/models`): `command-a-03-2025`, `command-a-plus-05-2026`,
   `command-a-reasoning-08-2025`. `/v1/models` works for `doctor`, but chat returned 403
   HTML after an initial 200 (WAF/trial throttling); kept out of pools until stable.
+
+## Checked 2027-01-02 but not routed
+
+All keys below came from `tokens.txt`; no provider was added to a free pool without
+zero-cost verification.
+
+- **runcrate** (`https://api.runcrate.ai/v1`): key listed 113 models with per-token
+  USD pricing; chat returned `402 Free requests are off; add credit (from $20)`.
+  `RUNCRATE_API_KEY` is kept in `.env` for later.
+- **llm7** (`https://api.llm7.io/v1`): keyless URL returns 69 USD-priced models, but
+  chat requires `Authorization: Bearer` (`401 Missing API key`); a token from
+  `token.llm7.io` dashboard is needed.
+- **ollama** (`https://ollama.com/v1`): key lists 31 models, but chat returned
+  `402 Add usage credits or subscribe`.
+- **mistral** (`https://api.mistral.ai/v1`): key lists 55 models, chat returned
+  `402 subscription required`.
+- **zai** (`https://api.z.ai/api/paas/v4`): 13 models, chat `429 insufficient balance`.
+- **bai** (`https://api.b.ai/v1`): 80 models, chat `400 credit insufficient balance: 0`.
+- **huggingface** (`https://router.huggingface.co/v1`): 107 models, every provider
+  `is_free: false`; chat `402 Add a card ... $0.10 monthly credits`.
+- **agentrouter** (`https://agentrouter.org/v1`): `/models` and chat return
+  `401 unauthorized client detected` with the provided key.
+- **aitunnel** (`https://api.aitunnel.ru/v1`): key works (486 models, chat 200,
+  `usage.cost`/`usage.cost_rub` in RUB, balance ~499.98 RUB) but it is a paid
+  provider; kept out of free pools.
+- **cloudflare** (`https://api.cloudflare.com`): token verifies active, but
+  `/client/v4/accounts` is empty and no Workers AI account id is available.
+- **replicate** (`https://api.replicate.com`): prediction API, not OpenAI chat
+  completions.
+- **treg** (`https://treg.to/llms.txt` + team token): tool catalog/gateway, not an
+  LLM chat provider.
+- **redmadrouter**: both keys in `tokens.txt` return `200 /v1/models`; the second
+  key is wired as `REDMADROUTER_API_KEY_2` in `api_keys` for multi-key rotation.
 
 ## Paid direct aliases
 

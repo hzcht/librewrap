@@ -198,6 +198,7 @@ type Provider struct {
 	BaseURL              string            `yaml:"base_url"`
 	APIKey               string            `yaml:"api_key"`
 	APIKeys              []string          `yaml:"api_keys"`
+	Keyless              bool              `yaml:"keyless"` // explicit opt-in for public endpoints that issue no key
 	Currency             string            `yaml:"currency"`
 	TimeoutSec           int               `yaml:"timeout_sec"`
 	MaxInFlight          int               `yaml:"max_in_flight"`

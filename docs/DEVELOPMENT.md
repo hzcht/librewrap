@@ -90,8 +90,10 @@ commit secret values; tests must use dummy `t.Setenv` values.
   write; bounded by `failover_deadline_sec`. Mid-stream errors pass through.
 - Config secrets are `${ENV}` references only; literal keys fail at load. Logs,
   `/stats` and the state file never contain keys, bodies or prompt text; loopback
-  providers may omit `api_key`, and non-retryable upstream error bodies are
-  redacted (credential patterns + current key) before relay.
+  providers may omit `api_key`, explicit public keyless endpoints set
+  `keyless: true` (mutually exclusive with `api_key`/`api_keys`), and
+  non-retryable upstream error bodies are redacted (credential patterns + current
+  key) before relay.
 - Local tier is opt-in: loopback provider with optional `runtime:
   ollama|lmstudio|llamacpp`, zero-cost models and an explicit direct alias; doctor
   checks `/models`, probe checks tools/SSE, no automatic free-pool insertion.

@@ -118,6 +118,9 @@ providers:
   tokenharbor:
     base_url: "https://tokenharbor.ai/v1"
     api_key: "${TOKENHARBOR_API_KEY}"
+    # Explicit opt-in for a public endpoint that issues no API key (for example
+    # OVHcloud AI Endpoints Kepler); never combine with api_key/api_keys.
+    # keyless: true
     currency: "RUB"
     timeout_sec: 90
     # max_in_flight: 4           # optional per-provider concurrency cap (requests queue)

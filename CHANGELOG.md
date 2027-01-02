@@ -3,6 +3,18 @@
 Notable changes to librewrap. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions track `buildVersion` in `cmd/librewrap/main.go`.
 
+## [0.11.2] - 2027-01-02
+
+### Added
+
+- Explicit `keyless: true` provider option for public OpenAI-compatible endpoints
+  that issue no API key; it omits `Authorization`, is mutually exclusive with
+  `api_key`/`api_keys` and is required for non-loopback keyless providers.
+- `docs/FREE_MODELS.md` records the 2027-01-02 `tokens.txt` provider scan:
+  `dlnew`, keyless `ovhkepler` and free-key `flopmesh` added to free pools;
+  non-routed paid/unavailable providers and the second redmadrouter key are
+  documented.
+
 ## [0.11.1] - 2027-01-02
 
 ### Fixed
