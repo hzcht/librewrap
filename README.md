@@ -326,7 +326,7 @@ model. The local alias is never added to a free pool automatically.
 
 | Path | Behavior |
 |---|---|
-| `GET /healthz` | `{"status":"ok","service":"librewrap","version":"0.11.0",...}` |
+| `GET /healthz` | `{"status":"ok","service":"librewrap","version":"0.11.1",...}` |
 | `GET /v1/models` | Aliases with `context_length` and `max_output_tokens` |
 | `POST /v1/chat/completions` | Raw JSON pass-through; SSE streaming supported |
 | `GET /stats` | Counters, cooldowns, named budgets, provider usage and rate hints, per-key daily usage (`key_usage`), stream-break causes, cached/fresh prompt tokens, policy blocks (`policy_blocked_total`), cancelled cost (`cancelled_cost_total`), sticky sources, reload status, recent 50 requests |

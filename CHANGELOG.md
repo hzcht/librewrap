@@ -3,6 +3,15 @@
 Notable changes to librewrap. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions track `buildVersion` in `cmd/librewrap/main.go`.
 
+## [0.11.1] - 2027-01-02
+
+### Fixed
+
+- Streaming failover now caps response-header wait and remaining first-token
+  wait by the shared `failover_deadline_sec` budget (including queue wait time),
+  so a stalled stream candidate cannot push an attempt past the pre-first-token
+  deadline; explicit `max_ttft_sec` remains an unclipped override.
+
 ## [0.11.0] - 2027-01-02
 
 ### Added

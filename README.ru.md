@@ -332,7 +332,7 @@ Tool calling и лимиты контекста зависят от скачан
 
 | Путь | Поведение |
 |---|---|
-| `GET /healthz` | `{"status":"ok","service":"librewrap","version":"0.11.0",...}` |
+| `GET /healthz` | `{"status":"ok","service":"librewrap","version":"0.11.1",...}` |
 | `GET /v1/models` | Алиасы с `context_length` и `max_output_tokens` |
 | `POST /v1/chat/completions` | Прозрачная передача JSON; поддерживается SSE |
 | `GET /stats` | Счётчики, cooldown, именованные бюджеты, лимиты и rate-hints провайдеров, суточное использование по ключам (`key_usage`), причины обрывов потока, кэшированные/свежие prompt-токены, политические отказы (`policy_blocked_total`), стоимость отменённых запросов (`cancelled_cost_total`), sticky-источники, статус reload, последние 50 запросов |

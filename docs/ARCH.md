@@ -139,11 +139,12 @@ cmd/librewrap  ──►  internal/proxy  ──►  internal/config
      candidates are tried before the failing provider's remaining candidates
      (`otherProvidersFirst`); same-provider candidates stay queued as last resort
      unless the provider is skipped entirely (401/403/quota).
-   - Stream: wait for the first meaningful SSE `data:` line (comments, keepalives,
-     blank lines, non-data lines and `[DONE]` do not count) within
-     `min(first_token_timeout_sec, remaining failover deadline)`. An alias or pool
-     entry `max_ttft_sec > 0` overrides this wait (pool entry wins over alias) and is
-     not clipped by the failover deadline, for slow reasoning models. Fail before
+   - Stream: waiting for response headers and then for the first meaningful SSE
+     `data:` line (comments, keepalives, blank lines, non-data lines and `[DONE]`
+     do not count) is bounded by the remaining failover deadline; the first-token
+     wait is `min(first_token_timeout_sec, remaining)`. An alias or pool entry
+     `max_ttft_sec > 0` overrides the first-token wait (pool entry wins over alias)
+     and is not clipped by the failover deadline, for slow reasoning models. Fail before
      headers and the next candidate is tried; after the first write errors pass
      through and the failover deadline no longer applies. After the first chunk each
      read is bounded by the model's `stream_idle_timeout_sec` when set, else

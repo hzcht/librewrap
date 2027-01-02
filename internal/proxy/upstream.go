@@ -551,6 +551,10 @@ func cloneRequest(req map[string]any) map[string]any {
 }
 
 func (s *Server) runCandidate(st *serverState, ctx context.Context, w http.ResponseWriter, prov *config.Provider, key string, mdl *config.Model, req map[string]any, stream bool, meta responseMeta, remaining time.Duration) candidateOutcome {
+	attemptDeadline := time.Time{}
+	if remaining > 0 {
+		attemptDeadline = time.Now().Add(remaining)
+	}
 	if sem := st.provSem[meta.chosen.provider]; sem != nil {
 		waitStart := time.Now()
 		timer := time.NewTimer(remaining)
@@ -568,6 +572,12 @@ func (s *Server) runCandidate(st *serverState, ctx context.Context, w http.Respo
 			return candidateOutcome{kind: outcomeRetryable, err: ctx.Err()}
 		}
 	}
+	if !attemptDeadline.IsZero() {
+		remaining = time.Until(attemptDeadline)
+		if remaining <= 0 {
+			return candidateOutcome{kind: outcomeRetryable, err: fmt.Errorf("provider %s queue wait exceeded failover deadline", meta.chosen.provider)}
+		}
+	}
 	resp, cancel, err := s.doUpstream(st, ctx, prov, key, mdl, req, stream, remaining)
 	if err != nil {
 		return candidateOutcome{kind: outcomeRetryable, err: err}
@@ -580,11 +590,19 @@ func (s *Server) runCandidate(st *serverState, ctx context.Context, w http.Respo
 		return out
 	}
 	if stream {
+		if !attemptDeadline.IsZero() {
+			remaining = time.Until(attemptDeadline)
+		}
 		firstTimeout := time.Duration(st.cfg.Server.FirstTokenTimeoutSec) * time.Second
 		if meta.maxTTFT > 0 {
 			firstTimeout = meta.maxTTFT
-		} else if remaining > 0 && remaining < firstTimeout {
-			firstTimeout = remaining
+		} else {
+			if !attemptDeadline.IsZero() && remaining <= 0 {
+				return candidateOutcome{kind: outcomeRetryable, err: fmt.Errorf("provider %s first token wait exceeded failover deadline", meta.chosen.provider)}
+			}
+			if remaining > 0 && remaining < firstTimeout {
+				firstTimeout = remaining
+			}
 		}
 		idleTimeout := time.Duration(st.cfg.Server.StreamIdleTimeoutSec) * time.Second
 		if mdl.StreamIdleTimeoutSec > 0 {
@@ -625,6 +643,8 @@ func (s *Server) doUpstream(st *serverState, ctx context.Context, prov *config.P
 	}
 	callCtx := ctx
 	cancel := func() {}
+	var headerTimer *time.Timer
+	var cancelHeader context.CancelFunc
 	if !stream {
 		timeout := time.Duration(prov.TimeoutSec) * time.Second
 		if remaining > 0 && remaining < timeout {
@@ -633,6 +653,15 @@ func (s *Server) doUpstream(st *serverState, ctx context.Context, prov *config.P
 		var cancelTimeout context.CancelFunc
 		callCtx, cancelTimeout = context.WithTimeout(ctx, timeout)
 		cancel = cancelTimeout
+	} else if remaining > 0 {
+		// Streams must not wait past the shared failover deadline for response
+		// headers; cancel only that wait, then leave the body stream open.
+		callCtx, cancelHeader = context.WithCancel(ctx)
+		headerTimer = time.AfterFunc(remaining, cancelHeader)
+		cancel = func() {
+			headerTimer.Stop()
+			cancelHeader()
+		}
 	}
 	httpReq, err := http.NewRequestWithContext(callCtx, http.MethodPost, prov.BaseURL+"/chat/completions", bytes.NewReader(body))
 	if err != nil {
@@ -649,8 +678,21 @@ func (s *Server) doUpstream(st *serverState, ctx context.Context, prov *config.P
 		httpReq.Header.Set("Accept", "application/json")
 	}
 	resp, err := s.clientFor(prov).Do(httpReq)
+	if headerTimer != nil {
+		stopped := headerTimer.Stop()
+		if !stopped && ctx.Err() == nil {
+			cancel()
+			if resp != nil {
+				closeBody(resp.Body)
+			}
+			return nil, nil, fmt.Errorf("upstream request: %w (header wait exceeded failover deadline)", context.DeadlineExceeded)
+		}
+	}
 	if err != nil {
 		cancel()
+		if cancelHeader != nil && ctx.Err() == nil && callCtx.Err() != nil {
+			return nil, nil, fmt.Errorf("upstream request: %w (header wait exceeded failover deadline)", context.DeadlineExceeded)
+		}
 		return nil, nil, fmt.Errorf("upstream request: %w", err)
 	}
 	return resp, cancel, nil
